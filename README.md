@@ -708,6 +708,11 @@ where a tester would have to tell them apart from the `.apk`: download them from
 instead — **Actions → Build APK →** the run **→ Artifacts → `play-bundles-…`** — unzip,
 and upload each `.aab` in Play Console. PesaLog has no bundle because it is not on Play.
 
+Upload the bundles from a tag's run, not from a merge's. Play accepts each `versionCode`
+once per app, and a merge after a release builds that release's `versionCode` again, which
+Play refuses. GitHub deletes an artifact 90 days after its run, so download a release's
+bundles when it is tagged.
+
 ### Signing setup (once)
 
 Publishing needs an upload key. Generate one, keeping it **outside the repo**:

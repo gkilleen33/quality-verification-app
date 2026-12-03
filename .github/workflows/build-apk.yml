@@ -216,8 +216,9 @@ jobs:
           check() {
             apk="$1"; aab="$2"
             echo "--- $aab"
-            # `|| true`: keytool fails on an unsigned bundle, and the comparison below is
-            # what should report that, with both fingerprints in the message.
+            # keytool prints "Not a signed jar file" for an unsigned bundle and still exits
+            # 0; the comparison below is what reports that. `|| true` covers a keytool that
+            # does fail, so the message with both fingerprints is still the one shown.
             certs=$(keytool -printcert -jarfile "$aab" 2>&1) || true
             echo "$certs"
             if grep -q "CN=Android Debug" <<< "$certs"; then

@@ -168,9 +168,12 @@ androidComponents {
 
 // Run with the unit tests, which is what CI and the local check run, and before every APK is
 // assembled, so the release build the publish job makes is checked as well as the debug one.
+// Before every bundle too: a Play bundle built on its own would otherwise skip the check, and
+// Play is where an SMS permission gets an app refused.
 listOf("Debug", "Release").forEach { variant ->
-    tasks.matching { it.name == "test${variant}UnitTest" || it.name == "assemble$variant" }
-        .configureEach { dependsOn("check${variant}NoSmsReader") }
+    tasks.matching {
+        it.name == "test${variant}UnitTest" || it.name == "assemble$variant" || it.name == "bundle$variant"
+    }.configureEach { dependsOn("check${variant}NoSmsReader") }
 }
 
 dependencies {
