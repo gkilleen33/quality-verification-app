@@ -29,7 +29,7 @@ internal fun RowCardPreview() = Page {
     RowCard(heading = "My pieces") {
         CardRow("Daybed", line = "4 improvements · checked 20 Nov", onClick = {}, chip = Chip.new("New"))
         CardRow("Sofa frame", line = "4 improvements · checked 13 Nov", onClick = {}, divider = true)
-        CardRow("All my pieces (5)", onClick = {}, divider = true, titleColor = Parts.Brand)
+        CardRow("All my pieces (5)", onClick = {}, divider = true, titleColor = Parts.Ink)
     }
     RowCard(heading = "About this piece") {
         CardRow("Name", line = "Daybed", onClick = {}, chip = Chip.neutral("Edit"), chevron = false)

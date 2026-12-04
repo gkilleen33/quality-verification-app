@@ -126,7 +126,7 @@ fun StudiosScreen(backLabel: String, onBack: () -> Unit) {
                         if (showArchived) labels.archivedHide else words.showArchived(archived.size),
                         onClick = { showArchived = !showArchived },
                         chevron = false,
-                        titleColor = Parts.Brand,
+                        titleColor = Parts.Ink,
                         divider = true,
                     )
                 }

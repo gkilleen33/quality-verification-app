@@ -17,7 +17,7 @@ import org.robolectric.annotation.GraphicsMode
 /** Fundi Bora's improvement screens, one image per screen and state. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "w360dp-h900dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "w360dp-h1150dp-xxhdpi")
 class ImprovementSheetTest {
     private val labels = FundiLabels.ENGLISH
     private val report = ReportLabels.ENGLISH

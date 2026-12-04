@@ -1,5 +1,12 @@
 package com.qualityverifier.fundi.ui.coach
 
+import com.qualityverifier.ui.parts.Callout
+import com.qualityverifier.ui.parts.CardRow
+import com.qualityverifier.ui.parts.Parts
+import com.qualityverifier.ui.parts.RowCard
+import com.qualityverifier.ui.parts.lineStyle
+import com.qualityverifier.ui.theme.Palette
+import com.qualityverifier.ui.theme.Space
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -287,76 +294,41 @@ fun ImprovementList(
     onOpen: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.L)) {
         val callout = customersNoticeFirst(rows)
-        if (callout.isNotBlank()) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(labels.customersNoticeFirst, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text(callout, style = MaterialTheme.typography.bodyLarge)
-                }
-            }
-        }
+        if (callout.isNotBlank()) Callout(labels.customersNoticeFirst, callout)
 
         if (rows.isNotEmpty()) {
-            Card(
-                Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            ) {
+            RowCard {
                 rows.forEachIndexed { position, row ->
-                    if (position > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    ImprovementRowItem(row, labels, reportLabels, onClick = { onOpen(position) })
+                    val finding = row.finding
+                    CardRow(
+                        title = finding.title,
+                        // The row's own line only when it says more than the title.
+                        line = finding.rowLine.takeIf { it.isNotBlank() && it.trim() != finding.title.trim() },
+                        onClick = { onOpen(position) },
+                        onClickLabel = labels.openImprovement,
+                        divider = position > 0,
+                        top = { SeverityBadge(finding.severity, reportLabels) },
+                        extra = if (row.questions > 0) {
+                            { Text(labels.questions(row.questions), style = lineStyle, color = Parts.Muted) }
+                        } else null,
+                    )
                 }
             }
         }
 
         if (diagnosis.awaitingCheck) {
-            Label(labels.oneCheckHeading)
-            Text(diagnosis.oneCheck, style = MaterialTheme.typography.bodyLarge)
-        }
-    }
-}
-
-@Composable
-private fun ImprovementRowItem(row: ImprovementRow, labels: FundiLabels, reportLabels: ReportLabels, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clickable(onClickLabel = labels.openImprovement, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            SeverityBadge(row.finding.severity, reportLabels)
-            Text(row.finding.title, style = MaterialTheme.typography.titleMedium)
-            if (row.finding.rowLine.isNotBlank()) {
+            RowCard(heading = labels.oneCheckHeading.lowercase().replaceFirstChar { it.uppercase() }) {
                 Text(
-                    row.finding.rowLine,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (row.questions > 0) {
-                Text(
-                    labels.questions(row.questions),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    diagnosis.oneCheck,
+                    color = Parts.Ink,
+                    fontSize = 18.sp,
+                    lineHeight = 26.sp,
+                    modifier = Modifier.padding(start = Space.L, end = Space.L, bottom = Space.L, top = Space.XS),
                 )
             }
         }
-        // Decorative: the row's click label says what a tap does.
-        Icon(
-            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
@@ -376,11 +348,11 @@ internal fun SeverityBadge(severity: Severity, reportLabels: ReportLabels) {
         Severity.COSMETIC -> Icons.Filled.Brush
         Severity.UNKNOWN -> return
     }
-    val tint = if (severity == Severity.SERIOUS) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    val tint = if (severity == Severity.SERIOUS) Palette.Danger else Parts.Muted
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.XS)) {
         // The word beside it is what a screen reader reads.
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
-        Text(name, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(name, color = if (severity == Severity.SERIOUS) Palette.Danger else Parts.Muted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

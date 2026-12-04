@@ -130,7 +130,7 @@ fun HomeScreen(
             ) {
                 Wordmark("Fundi Bora", Modifier.weight(1f))
                 IconButton(onClick = { menuOpen = true }) {
-                    Icon(Icons.Outlined.Settings, contentDescription = words.settings, tint = Parts.Brand, modifier = Modifier.size(26.dp))
+                    Icon(Icons.Outlined.Settings, contentDescription = words.settings, tint = Parts.Ink, modifier = Modifier.size(26.dp))
                 }
             }
         }
@@ -178,7 +178,7 @@ fun HomeScreen(
                         )
                     }
                     if (PieceLines.showsAll(pieces.size)) {
-                        CardRow(words.allPiecesCount(pieces.size), onClick = onAllPieces, divider = true, titleColor = Parts.Brand)
+                        CardRow(words.allPiecesCount(pieces.size), onClick = onAllPieces, divider = true, titleColor = Parts.Ink)
                     }
                 }
             }

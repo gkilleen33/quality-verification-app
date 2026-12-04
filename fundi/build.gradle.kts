@@ -40,6 +40,7 @@ android {
         // rather than a new top-level one: same repo, same signing key, same store entry
         // when there is one.
         applicationId = "com.qualityverifier.fundibora"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
         minSdk = 24
         targetSdk = 36
         versionCode = 9
@@ -66,6 +67,14 @@ android {
     }
 
     buildTypes {
+        // -Ppreview: a debug build that installs beside the real app (its own package name and
+        // a "Preview" label), for trying a UI branch on a phone without uninstalling anything.
+        if (project.hasProperty("preview")) {
+            getByName("debug") {
+                applicationIdSuffix = ".preview"
+                manifestPlaceholders["appLabel"] = "Fundi Bora Preview"
+            }
+        }
         release {
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")

@@ -140,7 +140,7 @@ fun HomeScreen(
                 )
                 if (chrome.gear) {
                     IconButton(onClick = { menuOpen = true }) {
-                        Icon(Icons.Outlined.Settings, contentDescription = words.settings, tint = Parts.Brand, modifier = Modifier.size(26.dp))
+                        Icon(Icons.Outlined.Settings, contentDescription = words.settings, tint = Parts.Ink, modifier = Modifier.size(26.dp))
                     }
                 }
             }

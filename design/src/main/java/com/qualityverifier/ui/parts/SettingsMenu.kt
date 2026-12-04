@@ -26,7 +26,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -36,6 +35,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.qualityverifier.ui.theme.Palette
+import com.qualityverifier.ui.theme.Shape
+import com.qualityverifier.ui.theme.Space
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 
@@ -98,18 +100,23 @@ fun SettingsMenu(
                     // Below the gear, which ends 66 dp down, as the mockup places the panel.
                     .padding(top = 70.dp, end = 14.dp)
                     .width(width)
-                    .shadow(10.dp, RoundedCornerShape(16.dp))
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color.White)
-                    .border(1.dp, Parts.Border, RoundedCornerShape(16.dp))
+                    // No shadow, a thin line instead (the design system); the scrim already lifts it.
+                    .clip(RoundedCornerShape(Shape.Corner))
+                    .background(Palette.Surface)
+                    .border(1.dp, Parts.Border, RoundedCornerShape(Shape.Corner))
                     .heightIn(max = maxHeight - 90.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
                 CardHeading(title)
-                items.forEachIndexed { i, item -> MenuRow(item, divider = i > 0) }
+                items.forEachIndexed { i, item ->
+                    // A clear gap before the one that cannot be undone, so it is not hit by a slip
+                    // from the row above.
+                    if (item.danger && i > 0) Box(Modifier.fillMaxWidth().heightIn(min = Space.S, max = Space.S).background(Parts.Page))
+                    MenuRow(item, divider = i > 0 && !item.danger)
+                }
                 foot?.let {
                     RowDivider()
-                    Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) { it() }
+                    Box(Modifier.padding(horizontal = Space.L, vertical = Space.M)) { it() }
                 }
             }
         }
@@ -127,7 +134,7 @@ private fun MenuRow(item: SettingsMenuItem, divider: Boolean) {
                 .fillMaxWidth()
                 .then(touch)
                 .heightIn(min = 52.dp)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = Space.L, vertical = Space.M),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
