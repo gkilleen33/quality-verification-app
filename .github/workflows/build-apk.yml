@@ -13,6 +13,12 @@ name: Build APK
 # secrets, so a new build installs over an older one. The key alias is not a secret and
 # comes from a default in app/build.gradle.kts.
 #
+# The same invocation also builds an Android App Bundle (.aab) for Kagua and Fundi Bora,
+# signed with the same key. Google Play accepts only bundles for a new app; a phone cannot
+# install one. They are kept as a workflow artifact rather than release assets, so the
+# releases page a tester opens on a phone still lists only files that install. PesaLog
+# has no bundle: it is not on Play.
+#
 # Each job is a single Gradle invocation. Splitting checks across jobs looked appealing,
 # but every extra job pays its own checkout, toolchain setup and cold JVM start — which
 # costs more than the parallelism saves once a build is only one invocation long.
@@ -105,12 +111,14 @@ jobs:
           mv server/build/libs/server-all.jar kagua-server.jar
           ls -l kagua-server.jar
 
-      - name: Test, lint and build the signed release APK
+      - name: Test, lint and build the signed release APKs and Play bundles
         env:
           QV_KEYSTORE_FILE: ${{ runner.temp }}/upload.jks
           QV_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           QV_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleRelease -PrequireReleaseSigning
+        # The bundles come from the same invocation as the APKs, so the build Play
+        # distributes is the one the checks ran against and the one on the releases page.
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleRelease :app:bundleRelease :fundi:bundleRelease -PrequireReleaseSigning
 
       - name: Name the APKs after the versions being built
         id: name
@@ -161,11 +169,29 @@ jobs:
           tracker_name="pesalog-${tracker_version}-${short}.apk"
           cp "$tracker_built" "$tracker_name"
 
+          # The Play bundles, named to match their APKs so the pair is recognisable. In their
+          # own folder, which is what the artifact step uploads.
+          mkdir play-bundles
+          bundle_built=app/build/outputs/bundle/release/app-release.aab
+          fundi_bundle_built=fundi/build/outputs/bundle/release/fundi-release.aab
+          for b in "$bundle_built" "$fundi_bundle_built"; do
+            if [ ! -f "$b" ]; then
+              echo "::error::Expected a Play bundle at $b but it is missing."
+              exit 1
+            fi
+          done
+          bundle_name="play-bundles/quality-verifier-${label}.aab"
+          fundi_bundle_name="play-bundles/fundi-bora-${fundi_version}-${short}.aab"
+          cp "$bundle_built" "$bundle_name"
+          cp "$fundi_bundle_built" "$fundi_bundle_name"
+
           echo "apk=$name" >> "$GITHUB_OUTPUT"
           echo "fundi_apk=$fundi_name" >> "$GITHUB_OUTPUT"
           echo "tracker_apk=$tracker_name" >> "$GITHUB_OUTPUT"
+          echo "bundle=$bundle_name" >> "$GITHUB_OUTPUT"
+          echo "fundi_bundle=$fundi_bundle_name" >> "$GITHUB_OUTPUT"
           echo "label=$label" >> "$GITHUB_OUTPUT"
-          ls -lh "$name" "$fundi_name" "$tracker_name"
+          ls -lh "$name" "$fundi_name" "$tracker_name" "$bundle_name" "$fundi_bundle_name"
 
       - name: Confirm every APK carries the upload key, not a debug key
         run: |
@@ -180,6 +206,46 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Confirm each Play bundle carries the same key as its APK
+        run: |
+          # A bundle is signed as a jar, which apksigner does not read; keytool does. Play
+          # ties an app to the key of its first upload, and a bundle signed with any other
+          # key is refused there, long after this run looked green.
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)
+          check() {
+            apk="$1"; aab="$2"
+            echo "--- $aab"
+            # keytool prints "Not a signed jar file" for an unsigned bundle and still exits
+            # 0; the comparison below is what reports that. `|| true` covers a keytool that
+            # does fail, so the message with both fingerprints is still the one shown.
+            certs=$(keytool -printcert -jarfile "$aab" 2>&1) || true
+            echo "$certs"
+            if grep -q "CN=Android Debug" <<< "$certs"; then
+              echo "::error::$aab is debug-signed. Check the KEYSTORE_* secrets."
+              exit 1
+            fi
+            apk_certs=$("$APKSIGNER" verify --print-certs "$apk")
+            # First signer only, without closing the pipe early (pipefail is on).
+            apk_sha=$(awk '/certificate SHA-256 digest/ && !seen {print $NF; seen=1}' <<< "$apk_certs")
+            aab_sha=$(awk '/SHA256:/ && !seen {print $2; seen=1}' <<< "$certs" | tr -d ':' | tr 'A-F' 'a-f')
+            if [ -z "$aab_sha" ] || [ "$apk_sha" != "$aab_sha" ]; then
+              echo "::error::$aab is not signed with the key that signed $apk"
+              echo "::error::(APK $apk_sha, bundle ${aab_sha:-unsigned})."
+              exit 1
+            fi
+          }
+          check "${{ steps.name.outputs.apk }}" "${{ steps.name.outputs.bundle }}"
+          check "${{ steps.name.outputs.fundi_apk }}" "${{ steps.name.outputs.fundi_bundle }}"
+
+      # Whoever uploads to Play Console does it from a computer and is signed in to GitHub,
+      # so an artifact suits the bundles where it does not suit an APK.
+      - name: Keep the Play bundles as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: play-bundles-${{ steps.name.outputs.label }}
+          path: play-bundles/*.aab
+          if-no-files-found: error
 
       # Artifacts need a GitHub login and arrive zipped, which a phone cannot install.
       # Releases are a plain download, so that is what the phone uses.

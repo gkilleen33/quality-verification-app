@@ -698,6 +698,21 @@ runs without you waiting on it — the APK is on the releases page by the time y
 Pull request builds stay on debug — a PR from a fork cannot read secrets, and the
 signature is irrelevant for review.
 
+### Bundles for Google Play
+
+Google Play accepts only an Android App Bundle (`.aab`) for a new app, and a phone cannot
+install one. Every publish run (a merge to `main`, a tag, or **Run workflow**) also builds
+a bundle for Kagua and for Fundi Bora, signed with the same key as the APKs, and fails if
+a bundle's signature differs from its APK's. The bundles are not on the releases page,
+where a tester would have to tell them apart from the `.apk`: download them from the run
+instead — **Actions → Build APK →** the run **→ Artifacts → `play-bundles-…`** — unzip,
+and upload each `.aab` in Play Console. PesaLog has no bundle because it is not on Play.
+
+Upload the bundles from a tag's run, not from a merge's. Play accepts each `versionCode`
+once per app, and a merge after a release builds that release's `versionCode` again, which
+Play refuses. GitHub deletes an artifact 90 days after its run, so download a release's
+bundles when it is tagged.
+
 ### Signing setup (once)
 
 Publishing needs an upload key. Generate one, keeping it **outside the repo**:
