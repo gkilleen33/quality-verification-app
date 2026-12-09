@@ -534,6 +534,15 @@ data class FundiLabels(
      */
     fun toFix(n: Int): String = if (code.trim().lowercase().startsWith("sw")) "Vya kurekebisha: $n" else "$n to fix"
 
+    /** The read-aloud button on an improvement's page (UI revamp, December 2026). Kiswahili UNREVIEWED. */
+    val listen: String get() = if (code.trim().lowercase().startsWith("sw")) "Sikiliza" else "Listen"
+    val stopListening: String get() = if (code.trim().lowercase().startsWith("sw")) "Simamisha" else "Stop"
+
+    /** What Listen reads: the problem, what the customer thinks, and how to fix it. */
+    fun readAloudText(title: String, customer: String, fix: String, tool: String): String =
+        listOf(title, customer, fix, tool).map { it.trim() }.filter { it.isNotEmpty() }
+            .joinToString(". ") { it.trimEnd('.') } + "."
+
     fun onSettings(base: AuthLabels): AuthLabels = base.copy(
         recordLocationLabel = assessLocationSwitch,
         recordLocationHint = assessLocationHint,

@@ -146,4 +146,15 @@ class OlderRepliesTest {
         )
         org.junit.Assert.assertEquals("4 to fix", com.qualityverifier.text.FundiLabels.ENGLISH.toFix(4))
     }
+
+    @Test
+    fun `revamp - Listen reads the problem, the customer's view and the fix, in the language shown`() {
+        val en = com.qualityverifier.text.FundiLabels.ENGLISH
+        org.junit.Assert.assertEquals(
+            "Gap at the joint. The bed will wobble. Glue and clamp it.",
+            en.readAloudText("Gap at the joint", "The bed will wobble.", "Glue and clamp it.", ""),
+        )
+        org.junit.Assert.assertEquals("Listen", en.listen)
+        org.junit.Assert.assertEquals("Sikiliza", com.qualityverifier.text.FundiLabels.SWAHILI.listen)
+    }
 }

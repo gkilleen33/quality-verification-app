@@ -1,5 +1,18 @@
 package com.qualityverifier.fundi.ui.coach
 
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.Icons
+import com.qualityverifier.fundi.ui.speech.rememberReadAloud
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -119,6 +132,21 @@ fun ImprovementPage(
                 Text(finding.title, color = Parts.Ink, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold)
             }
 
+            // Their own photo with a ring on the problem, first and large (UI revamp, December
+            // 2026): the maker recognises it before reading. Drawn at the photo's own shape so
+            // the ring sits where the mark says. A tap opens the full viewer.
+            photoOf(finding)?.let { (path, mark) -> MarkedPhoto(path, mark, labels.seeOnPhoto) { onOpenMark(path, mark) } }
+
+            // Listen instead of reading, in the language shown, when the phone has that voice.
+            val reader = rememberReadAloud(labels.code)
+            if (reader.available) {
+                SecondaryButton(
+                    if (reader.speaking) labels.stopListening else labels.listen,
+                    onClick = { reader.speak(labels.readAloudText(finding.title, finding.customerLine, finding.fixLine, finding.toolLine)) },
+                    icon = if (reader.speaking) Icons.Filled.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                )
+            }
+
             if (finding.customerLine.isNotBlank()) Callout(labels.customerThinks, finding.customerLine)
 
             if (finding.fixLine.isNotBlank()) {
@@ -129,21 +157,6 @@ fun ImprovementPage(
                     if (finding.toolLine.isNotBlank()) {
                         Text(finding.toolLine, style = lineStyle, color = Parts.Muted)
                     }
-                }
-            }
-
-            photoOf(finding)?.let { (path, mark) ->
-                Column(verticalArrangement = Arrangement.spacedBy(Space.S)) {
-                    SectionLabel(labels.seeOnPhoto)
-                    AsyncImage(
-                        model = File(path),
-                        contentDescription = labels.seeOnPhoto,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(width = 160.dp, height = 120.dp)
-                            .clip(RoundedCornerShape(Shape.Corner))
-                            .clickable(onClickLabel = labels.seeOnPhoto) { onOpenMark(path, mark) },
-                    )
                 }
             }
 
@@ -273,5 +286,38 @@ private fun PageChat(
                 state = if (text.isNotBlank()) ButtonState.Ready else ButtonState(missing = ""),
             )
         }
+    }
+}
+
+/** The improvement's photo at its own shape, with a ring where the mark is. */
+@Composable
+private fun MarkedPhoto(path: String, mark: DefectMark, label: String, onOpen: () -> Unit) {
+    var ratio by remember(path) { mutableFloatStateOf(4f / 3f) }
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .aspectRatio(ratio)
+            .clip(RoundedCornerShape(Shape.Corner))
+            .clickable(onClickLabel = label, onClick = onOpen),
+    ) {
+        AsyncImage(
+            model = File(path),
+            contentDescription = label,
+            contentScale = ContentScale.FillBounds,
+            onSuccess = { state ->
+                val size = state.painter.intrinsicSize
+                if (size.width > 0f && size.height > 0f) ratio = size.width / size.height
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        val ring = 44.dp
+        Box(
+            Modifier
+                .offset(x = maxWidth * mark.x.toFloat() - ring / 2, y = maxHeight * mark.y.toFloat() - ring / 2)
+                .size(ring)
+                .border(3.dp, Color.White, CircleShape)
+                .padding(3.dp)
+                .border(3.dp, Palette.Accent, CircleShape),
+        )
     }
 }
