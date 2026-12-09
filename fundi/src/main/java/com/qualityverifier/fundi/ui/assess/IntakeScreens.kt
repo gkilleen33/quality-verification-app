@@ -211,7 +211,7 @@ fun IntakeFlow(
             // Who worked on it, while the manager is standing over the piece and knows.
             // A report on one part of the piece later names these people.
             Step.WORKERS -> {
-                Title("Who worked on this?")
+                Title(labels.intakeWhoWorked)
                 WorkerPicker(
                     itemType = itemType,
                     roster = roster,

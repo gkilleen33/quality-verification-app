@@ -1,5 +1,6 @@
 package com.qualityverifier.fundi.ui.assess
 
+import androidx.compose.ui.platform.LocalConfiguration
 import com.qualityverifier.data.fixes.FixMarks
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
@@ -159,14 +160,16 @@ fun AssessScreen(
     val shownTranslations by viewModel.shownTranslations.collectAsState()
     val translationState by viewModel.translationState.collectAsState()
 
-    val labels = FundiLabels.ENGLISH
+    // The intake in the phone's language (UI revamp, December 2026): English, or Kiswahili on
+    // a phone set to Kiswahili. Read through the configuration so a change recomposes.
+    val labels = FundiLabels.forLanguage(LocalConfiguration.current.locales[0]?.language)
     // The language chosen at intake: the language every turn the app writes is in, the
     // submission of a plan's run included — the rule Kagua keeps.
     val reportLabels = ReportLabels.forLanguage(language.code)
     // The conversation's headings and buttons follow the English and Kiswahili switch (row 29),
     // as its replies do, and so do the camera's and the tests' screens, so a Kiswahili
     // conversation does not get English shot counters. The intake, before the switch exists,
-    // stays English.
+    // follows the phone's language (above).
     val shownLabels = FundiLabels.forLanguage(shownLanguage.code)
     val shownReportLabels = ReportLabels.forLanguage(shownLanguage.code)
     // The plan's run as drawn (row 29): its instructions, questions and answer buttons in the

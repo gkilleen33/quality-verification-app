@@ -544,6 +544,8 @@ data class FundiLabels(
             .joinToString(". ") { it.trimEnd('.') } + "."
 
     private val sw: Boolean get() = code.trim().lowercase().startsWith("sw")
+    /** The intake's "Who worked on this?" (was written into the screen). Kiswahili UNREVIEWED. */
+    val intakeWhoWorked: String get() = if (sw) "Nani alifanya kazi hii?" else "Who worked on this?"
     /** Marking an improvement fixed (UI revamp, December 2026). Kiswahili UNREVIEWED. */
     val markFixed: String get() = if (sw) "Nimerekebisha" else "Mark as fixed"
     val markedFixed: String get() = if (sw) "Imerekebishwa · Ondoa" else "Fixed · Undo"
@@ -963,6 +965,29 @@ data class FundiLabels(
          * switching never changes a word Claude reads; and the other screens have no switch.
          */
         val SWAHILI: FundiLabels = ENGLISH.copy(
+            // The intake's questions (UI revamp, December 2026), shown in the phone's language
+            // before the reply-language switch exists. UNREVIEWED, as the rest of this copy.
+            intakeContinue = "Endelea",
+            intakeFinishedHint = "Kama kimekamilika, unaweza kutuma ukaguzi huu kwa mteja kwenye ripoti.",
+            intakeFinishedNo = "Hapana, bado ninakitengeneza",
+            intakeFinishedTitle = "Je, kipande hiki kimekamilika?",
+            intakeFinishedYes = "Ndiyo, kimekamilika",
+            intakeIssueTitle = "Ulirekebisha tatizo gani?",
+            intakeLanguageTitle = "Tutumie lugha gani?",
+            intakeNameHint = "Meza ya chakula ya hoteli",
+            intakeNameSkip = "Ruka",
+            intakeNameTitle = "Unakiitaje kipande hiki?",
+            intakeNoPriorIssues = "Hakuna matokeo ya awali yaliyohifadhiwa kwa kipande hiki. " +
+                "Eleza tatizo ulilorekebisha.",
+            intakePurposeTitle = "Unataka nini kutoka kwa ukaguzi huu?",
+            intakeReturningTitle = "Unataka kuangalia nini kwenye kipande hiki?",
+            intakeStudioNoticeFormat = "Meneja wa {studio} anaweza kuona ukaguzi wako wa kipande hiki.",
+            intakeStudioTitle = "Kipande hiki ni cha karakana gani?",
+            setupBack = "Rudi",
+            studioOwnJob = "Kazi yangu mwenyewe",
+            todayStudioOwn = "Karakana yangu mwenyewe",
+            todayStudioTitle = "Leo uko karakana gani?",
+            workerAddTitle = "Ongeza mfanyakazi",
             code = "sw",
             diagnosisHeading = "Utambuzi",
             whatHappenedHeading = "KILICHOTOKEA",
