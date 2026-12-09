@@ -528,6 +528,12 @@ data class FundiLabels(
     val setupTeamYes = "Yes, add my workers"
     val setupTeamNo = "No, I work alone"
 
+    /**
+     * The count on top of the improvement list: "3 to fix" (UI revamp, December 2026). The
+     * Kiswahili is UNREVIEWED, as the rest of [SWAHILI] is.
+     */
+    fun toFix(n: Int): String = if (code.trim().lowercase().startsWith("sw")) "Vya kurekebisha: $n" else "$n to fix"
+
     fun onSettings(base: AuthLabels): AuthLabels = base.copy(
         recordLocationLabel = assessLocationSwitch,
         recordLocationHint = assessLocationHint,

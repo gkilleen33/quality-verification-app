@@ -225,6 +225,8 @@ fun CardRow(
     extra: (@Composable () -> Unit)? = null,
     top: (@Composable () -> Unit)? = null,
     onClickLabel: String? = null,
+    /** Drawn before the text, such as the photo of an improvement (UI revamp, December 2026). */
+    leading: (@Composable () -> Unit)? = null,
 ) {
     Column(modifier) {
         if (divider) RowDivider()
@@ -242,6 +244,7 @@ fun CardRow(
             horizontalArrangement = Arrangement.spacedBy(Space.M),
         ) {
             if (radio != null) RadioCircle(radio)
+            leading?.invoke()
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
                 topChip?.let { ChipView(it) }
                 top?.invoke()

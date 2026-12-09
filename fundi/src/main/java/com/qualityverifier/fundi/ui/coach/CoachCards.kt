@@ -1,5 +1,12 @@
 package com.qualityverifier.fundi.ui.coach
 
+import com.qualityverifier.text.severityCounts
+import androidx.compose.foundation.layout.FlowRow
+import com.qualityverifier.ui.theme.Shape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import java.io.File
+import coil.compose.AsyncImage
 import com.qualityverifier.ui.parts.Callout
 import com.qualityverifier.ui.parts.CardRow
 import com.qualityverifier.ui.parts.Parts
@@ -293,8 +300,25 @@ fun ImprovementList(
     /** Opens the page of the row at this position in [rows]. */
     onOpen: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    /** The photo an improvement names, by path on this phone; null for none. Drawn on its row. */
+    photoOf: (Finding) -> String? = { null },
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.L)) {
+        // The answer first (UI revamp, December 2026): how many to fix, and how bad, in one
+        // line before any detail. Each count is the severity's icon and word, never colour alone.
+        if (rows.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.S)) {
+                Text(labels.toFix(rows.size), color = Parts.Ink, fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.L), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+                    severityCounts(rows).forEach { (severity, count) ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.XS)) {
+                            Text("$count", color = Parts.Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            SeverityBadge(severity, reportLabels)
+                        }
+                    }
+                }
+            }
+        }
         val callout = customersNoticeFirst(rows)
         if (callout.isNotBlank()) Callout(labels.customersNoticeFirst, callout)
 
@@ -310,6 +334,17 @@ fun ImprovementList(
                         onClickLabel = labels.openImprovement,
                         divider = position > 0,
                         top = { SeverityBadge(finding.severity, reportLabels) },
+                        // Its own photo beside it, so the row is recognised before it is read.
+                        leading = photoOf(finding)?.let { path ->
+                            {
+                                AsyncImage(
+                                    model = File(path),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(56.dp).clip(RoundedCornerShape(Shape.Small)),
+                                )
+                            }
+                        },
                         extra = if (row.questions > 0) {
                             { Text(labels.questions(row.questions), style = lineStyle, color = Parts.Muted) }
                         } else null,

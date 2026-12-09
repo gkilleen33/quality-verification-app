@@ -611,6 +611,7 @@ private fun Conversation(
                                 ?.let { request -> { kind: DetailKind, number: Int -> request(kind, message.id, number) } },
                             pages = pages,
                             onOpenImprovement = { position -> onOpenPage(message.id, position) },
+                            photoOf = { finding -> finding.mark?.let { photoNumbered(messages, it.photo, photoNumbers) } },
                         )
                     // Written by the app on the maker's behalf. The model reads every
                     // word; the maker sees what they did — which purpose, which photos —
@@ -838,6 +839,8 @@ private fun AssistantTurn(
     pages: PageQuestions,
     /** Opens the page of the row at this position in the reply's list (row 43). */
     onOpenImprovement: (Int) -> Unit,
+    /** The photo an improvement names, by path; drawn on its row. */
+    photoOf: (Finding) -> String? = { null },
 ) {
     val content = parseAssistantContent(message.text)
     // Prompt E's list, or an older reply drawn as one by the phone (row 54).
@@ -857,7 +860,7 @@ private fun AssistantTurn(
         // maker came for. Above the list, as the mockup has it.
         content.verdict?.let { VerdictCard(it, verdictCardProblems(content), reportLabels) }
         if (list != null) {
-            ImprovementList(list, improvementRows(list, pages), labels, reportLabels, onOpen = onOpenImprovement)
+            ImprovementList(list, improvementRows(list, pages), labels, reportLabels, onOpen = onOpenImprovement, photoOf = photoOf)
         } else {
             // A reply with nothing to fix on any finding keeps the card it was drawn with.
             content.diagnosis?.let {
