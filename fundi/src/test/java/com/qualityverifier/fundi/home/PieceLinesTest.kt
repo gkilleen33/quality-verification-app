@@ -129,4 +129,15 @@ class PieceLinesTest {
         assertEquals(PieceStage.FINISHED, PieceStage.impliedBy(FundiPurpose.EVALUATE))
         assertEquals(PieceStage.FINISHED, PieceStage.impliedBy(null))
     }
+
+    @Test
+    fun `revamp - Home offers to carry on the newest piece whose newest assessment is unfinished`() = runTest {
+        val list = pieces(
+            summary("a1", "a", nov20 - day, label = "Daybed").copy(messageCount = 1),
+            summary("b1", "b", nov20, label = "Stool"),
+        )
+        assertEquals("a", PieceLines.carryOn(list)?.pieceId)
+        assertEquals("Started 19 Nov", PieceLines.carryOnLine(PieceLines.carryOn(list)!!))
+        assertNull(PieceLines.carryOn(pieces(summary("b1", "b", nov20))))
+    }
 }

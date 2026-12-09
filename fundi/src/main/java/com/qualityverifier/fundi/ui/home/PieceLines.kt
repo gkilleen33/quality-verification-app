@@ -72,6 +72,17 @@ object PieceLines {
     fun assessLabel(words: FundiScreenLabels, loaded: Boolean, pieces: Int): String =
         if (loaded && pieces == 0) words.assessFirstPiece else words.assessNewPiece
 
+    /**
+     * The piece Home offers to carry on (UI revamp, December 2026: "start where they left off"):
+     * the newest piece whose newest assessment was started and has no reply yet. Null when
+     * every piece's newest assessment has its reply.
+     */
+    fun carryOn(pieces: List<PieceSummary>): PieceSummary? =
+        pieces.firstOrNull { it.newest.summary.messageCount <= 1 }
+
+    /** The carry-on card's second line: "Started 20 Nov". */
+    fun carryOnLine(piece: PieceSummary): String = "Started " + day(piece.newest.summary.createdAt)
+
     /** Whether Home adds the row "All my pieces (N)": only when there are more than it lists. */
     fun showsAll(pieces: Int): Boolean = pieces > HOME_COUNT
 

@@ -463,6 +463,7 @@ fun FundiNav() {
                 model = piecesViewModel(navController, entry),
                 onNewPiece = { navController.navigate(Routes.NEW_PIECE) },
                 onOpenPiece = { piece -> navController.navigate(Routes.piece(piece.pieceId)) },
+                onCarryOn = openAssessment,
                 onAllPieces = { navController.navigate(Routes.ALL_PIECES) },
                 onWorkers = { navController.navigate(Routes.WORKERS) },
                 onStudios = { navController.navigate(Routes.STUDIOS) },

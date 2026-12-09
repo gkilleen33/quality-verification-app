@@ -1,6 +1,21 @@
 package com.qualityverifier.fundi.ui.home
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Text
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import com.qualityverifier.domain.SessionSummary
+import com.qualityverifier.ui.theme.Palette
+import com.qualityverifier.ui.theme.Shape
+import com.qualityverifier.ui.theme.Space
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -62,6 +77,8 @@ fun HomeScreen(
     model: PiecesViewModel,
     onNewPiece: () -> Unit,
     onOpenPiece: (PieceSummary) -> Unit,
+    /** Reopens an unfinished assessment where it stopped. */
+    onCarryOn: (SessionSummary) -> Unit = { },
     onAllPieces: () -> Unit,
     onWorkers: () -> Unit,
     onStudios: () -> Unit,
@@ -152,6 +169,17 @@ fun HomeScreen(
                 )
             }
         }
+        // Start where they left off (UI revamp, December 2026): an unfinished assessment comes
+        // before everything else, one tap from where it stopped.
+        PieceLines.carryOn(pieces)?.let { piece ->
+            item {
+                CarryOnCard(
+                    title = words.carryOn + ": " + pieceName(piece),
+                    line = PieceLines.carryOnLine(piece),
+                    onClick = { onCarryOn(piece.newest.summary) },
+                )
+            }
+        }
         item {
             PrimaryButton(
                 PieceLines.assessLabel(words, loaded = loaded != null, pieces = pieces.size),
@@ -195,6 +223,27 @@ fun HomeScreen(
                 )
             }
         }
+    }
+}
+
+/** The dark card at the top of Home for an unfinished assessment. */
+@Composable
+private fun CarryOnCard(title: String, line: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Shape.Corner))
+            .background(Palette.Text)
+            .clickable(onClickLabel = title, onClick = onClick)
+            .semantics(mergeDescendants = true) { role = Role.Button }
+            .padding(horizontal = Space.L, vertical = Space.L),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Palette.Surface, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(line, color = Palette.Surface.copy(alpha = 0.8f), fontSize = 15.sp)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Palette.Surface)
     }
 }
 
