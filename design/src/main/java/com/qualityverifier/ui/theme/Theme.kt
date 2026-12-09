@@ -3,6 +3,7 @@ package com.qualityverifier.ui.theme
 import android.app.Activity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -17,7 +18,41 @@ import com.qualityverifier.domain.VerdictSwatches
 
 // Every Material role is named from [Palette], so stock components (dialogs, text fields,
 // menus) match the shared parts instead of falling back to Material's purple baseline.
-private val LightColors = lightColorScheme(
+private fun colorsNow() = if (Palette.dark) darkColorScheme(
+    primary = Palette.Accent,
+    onPrimary = Palette.OnAccent,
+    primaryContainer = Palette.AccentContainer,
+    onPrimaryContainer = Palette.OnAccentContainer,
+    secondary = Palette.Text,
+    onSecondary = Palette.Surface,
+    secondaryContainer = Palette.Tag,
+    onSecondaryContainer = Palette.OnTag,
+    tertiary = Palette.Muted,
+    onTertiary = Palette.Surface,
+    background = Palette.Background,
+    onBackground = Palette.Text,
+    surface = Palette.Surface,
+    onSurface = Palette.Text,
+    surfaceVariant = Palette.Tag,
+    onSurfaceVariant = Palette.Muted,
+    surfaceTint = Palette.Surface,
+    surfaceBright = Palette.Surface,
+    surfaceDim = Palette.Disabled,
+    surfaceContainerLowest = Palette.Surface,
+    surfaceContainerLow = Palette.Surface,
+    surfaceContainer = Palette.Surface,
+    surfaceContainerHigh = Palette.Surface,
+    surfaceContainerHighest = Palette.Tag,
+    inverseSurface = Palette.Text,
+    inverseOnSurface = Palette.Surface,
+    outline = Palette.ControlBorder,
+    outlineVariant = Palette.Border,
+    error = Palette.Danger,
+    onError = Palette.Surface,
+    errorContainer = Palette.DangerContainer,
+    onErrorContainer = Palette.OnDangerContainer,
+    scrim = Palette.Scrim,
+) else lightColorScheme(
     primary = Palette.Accent,
     onPrimary = Palette.OnAccent,
     primaryContainer = Palette.AccentContainer,
@@ -73,7 +108,7 @@ private fun VerdictSwatch.toColors() = VerdictColors(container.toColor(), onCont
 
 @Composable
 fun verdictColors(level: VerdictLevel): VerdictColors =
-    VerdictSwatches.of(level, dark = false).toColors()
+    VerdictSwatches.of(level, dark = Palette.dark).toColors()
 
 /**
  * Type is a step larger than Material defaults throughout. The app is used outdoors,
@@ -100,17 +135,18 @@ private val AppTypography = Typography().let { base ->
 
 @Composable
 fun QualityVerifierTheme(
-    // Light only (UI revamp): the shared parts are drawn light, so following the phone's dark
-    // mode left half the screens dark and half light. The parameter stays for previews.
-    @Suppress("UNUSED_PARAMETER") darkTheme: Boolean = false,
+    // Light unless asked: Kagua stays light; Fundi Bora passes the phone's setting. Every shared
+    // part reads [Palette], which switches with this, so no screen is left half light.
+    darkTheme: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val colors = LightColors
+    Palette.dark = darkTheme
+    val colors = colorsNow()
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = true
+            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
         }
     }
     MaterialTheme(colorScheme = colors, typography = AppTypography, content = content)

@@ -74,24 +74,24 @@ import com.qualityverifier.ui.theme.Space
  * own backgrounds from these, so a phone in dark mode sees the same warm page.
  */
 object Parts {
-    val Page = Palette.Background
-    val Ink = Palette.Text
+    val Page get() = Palette.Background
+    val Ink get() = Palette.Text
     /** The accent: the main button and a selected control only, never text or arrows. */
-    val Brand = Palette.Accent
-    val Muted = Palette.Muted
-    val Border = Palette.Border
-    val ButtonBorder = Palette.ControlBorder
+    val Brand get() = Palette.Accent
+    val Muted get() = Palette.Muted
+    val Border get() = Palette.Border
+    val ButtonBorder get() = Palette.ControlBorder
 
-    val OffBackground = Palette.Disabled
-    val OffText = Palette.OnDisabled
-    val Danger = Palette.Danger
-    val RadioOff = Palette.ControlBorder
+    val OffBackground get() = Palette.Disabled
+    val OffText get() = Palette.OnDisabled
+    val Danger get() = Palette.Danger
+    val RadioOff get() = Palette.ControlBorder
 
     /** The prompt's amber (P19), only inside a status box with its icon. */
-    val Amber = Palette.PromptContainer
-    val AmberBorder = Palette.PromptBorder
-    val AmberText = Palette.OnPromptContainer
-    val AmberStrong = Palette.OnPromptContainer
+    val Amber get() = Palette.PromptContainer
+    val AmberBorder get() = Palette.PromptBorder
+    val AmberText get() = Palette.OnPromptContainer
+    val AmberStrong get() = Palette.OnPromptContainer
 }
 
 /** A small rounded label: a row's chip ("Edit", "Linked", "New"), a severity, a menu's On/Off. */
@@ -281,15 +281,23 @@ fun RadioCircle(selected: Boolean, modifier: Modifier = Modifier) {
 }
 
 /** The three kinds of status box (P19). */
-enum class StatusKind(val container: Color, val border: Color, val content: Color, val icon: ImageVector) {
+enum class StatusKind(
+    private val colours: () -> Triple<Color, Color, Color>,
+    val icon: ImageVector,
+) {
     /** Red: something failed. Stays until it is fixed or its button is pressed. */
-    FAILURE(Palette.DangerContainer, Palette.DangerBorder, Palette.OnDangerContainer, Icons.Filled.Warning),
+    FAILURE({ Triple(Palette.DangerContainer, Palette.DangerBorder, Palette.OnDangerContainer) }, Icons.Filled.Warning),
 
     /** Green: something worked, shown where the result is ("Report sent to …"). */
-    CONFIRMATION(Palette.SuccessContainer, Palette.SuccessBorder, Palette.OnSuccessContainer, Icons.Filled.Check),
+    CONFIRMATION({ Triple(Palette.SuccessContainer, Palette.SuccessBorder, Palette.OnSuccessContainer) }, Icons.Filled.Check),
 
     /** Amber: something the person is asked to do. */
-    PROMPT(Parts.Amber, Parts.AmberBorder, Parts.AmberText, Icons.Outlined.Info),
+    PROMPT({ Triple(Parts.Amber, Parts.AmberBorder, Parts.AmberText) }, Icons.Outlined.Info);
+
+    // Read each time, so a status box follows dark mode.
+    val container: Color get() = colours().first
+    val border: Color get() = colours().second
+    val content: Color get() = colours().third
 }
 
 /** A status box: an icon, a title, a line, and one button. */
