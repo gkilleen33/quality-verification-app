@@ -1,5 +1,6 @@
 package com.qualityverifier.fundi.ui.assess
 
+import com.qualityverifier.data.fixes.FixMarks
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -134,6 +135,7 @@ fun AssessScreen(
     )
 
     val existing by viewModel.existing.collectAsState()
+    val fixMarks by container.fixMarks.marked.collectAsState()
     val messages by viewModel.messages.collectAsState()
     val run by viewModel.run.collectAsState()
     val sending by viewModel.sending.collectAsState()
@@ -423,6 +425,8 @@ fun AssessScreen(
                 onSend = viewModel::send,
                 onRequestDetail = viewModel::requestDetail,
                 onAskAboutImprovement = viewModel::askAboutImprovement,
+                fixedOf = { number -> FixMarks.key(sessionId, number) in fixMarks },
+                onFixed = { number, fixed -> container.fixMarks.set(sessionId, number, fixed) },
                 openPage = pageReply?.let { it to pagePosition },
                 onOpenPage = { reply, position -> pageReply = reply; pagePosition = position },
                 onClosePage = { pageReply = null },
@@ -490,6 +494,9 @@ private fun Conversation(
     onRequestDetail: (DetailKind, String) -> Unit,
     /** A question on an improvement's page (row 43): its number, its title, the maker's words. */
     onAskAboutImprovement: (Int, String, String) -> Unit,
+    /** Whether the newest list's improvement with this number is marked fixed (UI revamp). */
+    fixedOf: (Int) -> Boolean,
+    onFixed: (Int, Boolean) -> Unit,
     /** The improvement page open: the reply's message id and the row's place in its list. */
     openPage: Pair<String, Int>?,
     onOpenPage: (String, Int) -> Unit,
@@ -612,6 +619,7 @@ private fun Conversation(
                             pages = pages,
                             onOpenImprovement = { position -> onOpenPage(message.id, position) },
                             photoOf = { finding -> finding.mark?.let { photoNumbered(messages, it.photo, photoNumbers) } },
+                            fixedOf = { number -> message.id == latestDiagnosisId && fixedOf(number) },
                         )
                     // Written by the app on the maker's behalf. The model reads every
                     // word; the maker sees what they did — which purpose, which photos —
@@ -732,6 +740,8 @@ private fun Conversation(
             onFinish = { onFinishList(replyId) },
             onClose = onClosePage,
             statusRows = { TurnStatusRows(error, unanswered, onRetry, onDismissError) },
+            fixed = if (current) fixedOf(row.number) else null,
+            onFixed = { onFixed(row.number, it) },
         )
     }
 
@@ -841,6 +851,7 @@ private fun AssistantTurn(
     onOpenImprovement: (Int) -> Unit,
     /** The photo an improvement names, by path; drawn on its row. */
     photoOf: (Finding) -> String? = { null },
+    fixedOf: (Int) -> Boolean = { false },
 ) {
     val content = parseAssistantContent(message.text)
     // Prompt E's list, or an older reply drawn as one by the phone (row 54).
@@ -860,7 +871,7 @@ private fun AssistantTurn(
         // maker came for. Above the list, as the mockup has it.
         content.verdict?.let { VerdictCard(it, verdictCardProblems(content), reportLabels) }
         if (list != null) {
-            ImprovementList(list, improvementRows(list, pages), labels, reportLabels, onOpen = onOpenImprovement, photoOf = photoOf)
+            ImprovementList(list, improvementRows(list, pages), labels, reportLabels, onOpen = onOpenImprovement, photoOf = photoOf, fixedOf = fixedOf)
         } else {
             // A reply with nothing to fix on any finding keeps the card it was drawn with.
             content.diagnosis?.let {

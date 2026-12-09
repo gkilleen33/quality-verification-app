@@ -140,4 +140,13 @@ class PieceLinesTest {
         assertEquals("Started 19 Nov", PieceLines.carryOnLine(PieceLines.carryOn(list)!!))
         assertNull(PieceLines.carryOn(pieces(summary("b1", "b", nov20))))
     }
+
+    @Test
+    fun `revamp - a piece's line counts the fixes the maker marked, never more than were found`() {
+        val a = PieceAssessment(summary("a1", "a", nov20), 4, null)
+        assertEquals("2 of 4 marked fixed · checked 20 Nov", PieceLines.line(a, 2))
+        assertEquals("4 of 4 marked fixed · checked 20 Nov", PieceLines.line(a, 9))
+        assertEquals("4 improvements · checked 20 Nov", PieceLines.line(a, 0))
+        assertEquals(2, com.qualityverifier.data.fixes.FixMarks.countFor(setOf("a1#1", "a1#3", "b1#1"), "a1"))
+    }
 }

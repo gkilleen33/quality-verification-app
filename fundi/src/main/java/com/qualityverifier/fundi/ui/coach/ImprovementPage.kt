@@ -1,5 +1,6 @@
 package com.qualityverifier.fundi.ui.coach
 
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.graphics.Color
@@ -112,6 +113,9 @@ fun ImprovementPage(
     onClose: () -> Unit,
     /** The failed-turn and unanswered-turn rows, as the conversation draws them. */
     statusRows: @Composable () -> Unit,
+    /** Marked fixed by the maker (UI revamp); null where it cannot be marked, such as an older reply. */
+    fixed: Boolean? = null,
+    onFixed: (Boolean) -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
     val row = rows.getOrNull(position) ?: return
@@ -157,6 +161,18 @@ fun ImprovementPage(
                     if (finding.toolLine.isNotBlank()) {
                         Text(finding.toolLine, style = lineStyle, color = Parts.Muted)
                     }
+                }
+            }
+
+            // The maker's own record that it is done: never the app's claim (see FixMarks).
+            if (fixed != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+                    SecondaryButton(
+                        if (fixed) labels.markedFixed else labels.markFixed,
+                        onClick = { onFixed(!fixed) },
+                        icon = Icons.Filled.Check,
+                    )
+                    if (fixed) Text(labels.markedFixedNote, style = lineStyle, color = Parts.Muted)
                 }
             }
 

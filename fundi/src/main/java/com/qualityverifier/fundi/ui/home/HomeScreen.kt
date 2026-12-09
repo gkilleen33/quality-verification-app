@@ -1,5 +1,6 @@
 package com.qualityverifier.fundi.ui.home
 
+import com.qualityverifier.data.fixes.FixMarks
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -99,6 +100,7 @@ fun HomeScreen(
     val syncing by model.syncing.collectAsState()
     val unsent by model.unsent.collectAsState()
     var menuOpen by rememberSaveable { mutableStateOf(false) }
+    val fixMarks by container.fixMarks.marked.collectAsState()
 
     // Once, for a maker who reached Home without answering the location question. Until they
     // answer, assessments record no point (LocationPreference.records).
@@ -198,7 +200,7 @@ fun HomeScreen(
                             pieceName(piece),
                             // A name, studio or worker change kept on this phone until the
                             // next sync (row 6), as the piece card said it.
-                            line = PieceLines.line(piece.newest) +
+                            line = PieceLines.line(piece.newest, FixMarks.countFor(fixMarks, piece.newest.summary.id)) +
                                 if (piece.pieceId in unsent) " · " + FundiLabels.ENGLISH.notSentYet else "",
                             chip = Chip.new(words.newTag).takeIf { PieceLines.isNew(piece, at) },
                             onClick = { onOpenPiece(piece) },

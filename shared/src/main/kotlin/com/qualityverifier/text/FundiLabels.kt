@@ -543,6 +543,15 @@ data class FundiLabels(
         listOf(title, customer, fix, tool).map { it.trim() }.filter { it.isNotEmpty() }
             .joinToString(". ") { it.trimEnd('.') } + "."
 
+    private val sw: Boolean get() = code.trim().lowercase().startsWith("sw")
+    /** Marking an improvement fixed (UI revamp, December 2026). Kiswahili UNREVIEWED. */
+    val markFixed: String get() = if (sw) "Nimerekebisha" else "Mark as fixed"
+    val markedFixed: String get() = if (sw) "Imerekebishwa · Ondoa" else "Fixed · Undo"
+    val markedFixedNote: String get() = if (sw) "Umeweka alama wewe mwenyewe. Kagua kipande upya kuthibitisha."
+        else "Marked by you. Re-assess the piece to check it."
+    val fixedTag: String get() = if (sw) "Imerekebishwa" else "Fixed"
+    fun markedFixedOf(fixed: Int, total: Int): String = if (sw) "$fixed kati ya $total zimerekebishwa" else "$fixed of $total marked fixed"
+
     fun onSettings(base: AuthLabels): AuthLabels = base.copy(
         recordLocationLabel = assessLocationSwitch,
         recordLocationHint = assessLocationHint,

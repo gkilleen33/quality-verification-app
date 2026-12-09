@@ -1,5 +1,7 @@
 package com.qualityverifier.fundi.ui.coach
 
+import com.qualityverifier.ui.parts.ChipView
+import com.qualityverifier.ui.parts.Chip
 import com.qualityverifier.text.severityCounts
 import androidx.compose.foundation.layout.FlowRow
 import com.qualityverifier.ui.theme.Shape
@@ -302,6 +304,8 @@ fun ImprovementList(
     modifier: Modifier = Modifier,
     /** The photo an improvement names, by path on this phone; null for none. Drawn on its row. */
     photoOf: (Finding) -> String? = { null },
+    /** Whether the improvement with this number is marked fixed by the maker. */
+    fixedOf: (Int) -> Boolean = { false },
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.L)) {
         // The answer first (UI revamp, December 2026): how many to fix, and how bad, in one
@@ -316,6 +320,10 @@ fun ImprovementList(
                             SeverityBadge(severity, reportLabels)
                         }
                     }
+                }
+                val fixed = rows.count { fixedOf(it.number) }
+                if (fixed > 0) {
+                    ChipView(Chip.linked(labels.markedFixedOf(fixed, rows.size)))
                 }
             }
         }
@@ -334,6 +342,7 @@ fun ImprovementList(
                         onClickLabel = labels.openImprovement,
                         divider = position > 0,
                         top = { SeverityBadge(finding.severity, reportLabels) },
+                        chip = Chip.linked(labels.fixedTag).takeIf { fixedOf(row.number) },
                         // Its own photo beside it, so the row is recognised before it is read.
                         leading = photoOf(finding)?.let { path ->
                             {

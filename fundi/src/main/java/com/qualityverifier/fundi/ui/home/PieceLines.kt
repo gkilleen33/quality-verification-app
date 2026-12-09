@@ -66,6 +66,16 @@ object PieceLines {
         else line(assessment.improvements, assessment.summary.updatedAt)
 
     /**
+     * An assessment's line with the maker's own fix marks (UI revamp): "2 of 4 marked fixed ·
+     * checked 20 Nov" once any is marked, else [line] as before.
+     */
+    fun line(assessment: PieceAssessment, fixed: Int): String {
+        val total = assessment.improvements
+        if (fixed <= 0 || total == null || total <= 0 || assessment.summary.messageCount <= 1) return line(assessment)
+        return "${minOf(fixed, total)} of $total marked fixed · checked " + day(assessment.summary.updatedAt)
+    }
+
+    /**
      * "Assess your first piece" once the list has loaded and is empty (P20), else "Assess a
      * new piece". Never "first" while the pieces are still being read.
      */
