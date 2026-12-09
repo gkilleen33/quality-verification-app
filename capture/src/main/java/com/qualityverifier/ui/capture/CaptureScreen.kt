@@ -1,5 +1,7 @@
 package com.qualityverifier.ui.capture
 
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.mutableFloatStateOf
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -105,6 +107,13 @@ fun CaptureScreen(
      * leaves the screen as it was, for a caller that does not report it.
      */
     processing: Boolean = false,
+    /**
+     * Takes the photo by itself once the phone is held still (UI revamp, December 2026). The
+     * shutter still works. False, the default, leaves the screen as it was (Kagua).
+     */
+    autoCapture: Boolean = false,
+    /** Shown above the shutter while the phone is being held still. */
+    holdStillLabel: String = "Hold still…",
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -114,6 +123,61 @@ fun CaptureScreen(
     var torchOn by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var bindError by remember { mutableStateOf<String?>(null) }
+
+    fun takePhoto() {
+        val capture = imageCapture ?: return
+        if (busy || processing) return
+        val file = createFile() ?: return
+        busy = true
+        capture.takePicture(
+            ImageCapture.OutputFileOptions.Builder(file).build(),
+            ContextCompat.getMainExecutor(context),
+            object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(
+                    output: ImageCapture.OutputFileResults,
+                ) {
+                    busy = false
+                    onCaptured(file)
+                }
+
+                override fun onError(exception: ImageCaptureException) {
+                    busy = false
+                    runCatching { file.delete() }
+                    bindError = "That photo could not be saved. Try again."
+                }
+            },
+        )
+    }
+
+    // Hold-still capture: the accelerometer, only while the shutter could be pressed.
+    var steady by remember { mutableFloatStateOf(0f) }
+    val trigger = remember { SteadyTrigger() }
+    // The listener outlives a recomposition; it always takes the photo with the current shot.
+    val takeNow by rememberUpdatedState({ takePhoto() })
+    val canAuto = autoCapture && imageCapture != null && !busy && !processing && reviewPhotoPath == null && bindError == null
+    DisposableEffect(canAuto) {
+        if (!canAuto) {
+            steady = 0f
+            return@DisposableEffect onDispose { }
+        }
+        val sensors = context.getSystemService(android.content.Context.SENSOR_SERVICE) as? android.hardware.SensorManager
+        val accelerometer = sensors?.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)
+        if (sensors == null || accelerometer == null) return@DisposableEffect onDispose { }
+        val listener = object : android.hardware.SensorEventListener {
+            override fun onSensorChanged(event: android.hardware.SensorEvent) {
+                val v = event.values
+                steady = trigger.onSample(event.timestamp / 1_000_000, v[0], v[1], v[2])
+                if (steady >= 1f) {
+                    trigger.fired()
+                    steady = 0f
+                    takeNow()
+                }
+            }
+            override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) {}
+        }
+        sensors.registerListener(listener, accelerometer, android.hardware.SensorManager.SENSOR_DELAY_UI)
+        onDispose { sensors.unregisterListener(listener) }
+    }
 
     /*
      * The camera permission, asked for here rather than by each app.
@@ -261,32 +325,19 @@ fun CaptureScreen(
                             }
                         }
                     }
+                    if (steady > 0f) {
+                        Text(
+                            holdStillLabel,
+                            color = Color.White,
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                    }
                     Shutter(
                         busy = busy || processing,
                         enabled = imageCapture != null,
-                        onClick = {
-                            val capture = imageCapture ?: return@Shutter
-                            val file = createFile() ?: return@Shutter
-                            busy = true
-                            capture.takePicture(
-                                ImageCapture.OutputFileOptions.Builder(file).build(),
-                                ContextCompat.getMainExecutor(context),
-                                object : ImageCapture.OnImageSavedCallback {
-                                    override fun onImageSaved(
-                                        output: ImageCapture.OutputFileResults,
-                                    ) {
-                                        busy = false
-                                        onCaptured(file)
-                                    }
-
-                                    override fun onError(exception: ImageCaptureException) {
-                                        busy = false
-                                        runCatching { file.delete() }
-                                        bindError = "That photo could not be saved. Try again."
-                                    }
-                                },
-                            )
-                        },
+                        progress = steady,
+                        onClick = { takePhoto() },
                     )
                 }
             }
@@ -369,7 +420,7 @@ private fun TopBar(
 }
 
 @Composable
-private fun Shutter(busy: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun Shutter(busy: Boolean, enabled: Boolean, onClick: () -> Unit, progress: Float = 0f) {
     Box(
         Modifier
             .fillMaxWidth()
@@ -379,6 +430,15 @@ private fun Shutter(busy: Boolean, enabled: Boolean, onClick: () -> Unit) {
         if (busy) {
             CircularProgressIndicator(color = Color.White)
         } else {
+            // The hold-still ring fills around the shutter as the phone is held still.
+            if (progress > 0f) {
+                CircularProgressIndicator(
+                    progress = { progress },
+                    color = Color.White,
+                    strokeWidth = 4.dp,
+                    modifier = Modifier.size(92.dp),
+                )
+            }
             // A single large target: this is pressed one-handed, often at arm's length
             // under a piece of furniture.
             Box(

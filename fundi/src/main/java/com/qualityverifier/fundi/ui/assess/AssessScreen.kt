@@ -303,6 +303,7 @@ fun AssessScreen(
                     reviewPhotoPath = review?.path,
                     warning = review?.warning,
                     processing = processing,
+                    autoCapture = true,
                     createFile = viewModel::newCaptureFile,
                     // Processed and checked first, as in Kagua. The screen leaves the camera
                     // when the photograph is kept and the intake goes with it (openingSent).
@@ -348,6 +349,7 @@ fun AssessScreen(
                         reviewPhotoPath = review?.path,
                         warning = review?.warning,
                         processing = processing,
+                        autoCapture = true,
                         createFile = viewModel::newCaptureFile,
                         onCaptured = { file ->
                             viewModel.onPhotoCaptured(file, PhotoTarget.PlanShot(index))
