@@ -58,8 +58,19 @@ object ReportFiles {
      */
     fun chooser(context: Context, file: File, chooserTitle: String): Intent {
         val uri = FileProvider.getUriForFile(context, AUTHORITY, file)
-        return Intent.createChooser(shareIntent(uri), chooserTitle)
+        val chooser = Intent.createChooser(shareIntent(uri), chooserTitle)
+        // WhatsApp first (UI revamp, December 2026): it is how makers and customers talk, so it
+        // is pinned at the top of the share sheet when installed; every other app stays below.
+        val pinned = WHATSAPP_PACKAGES.filter { installed(context, it) }.map { shareIntent(uri).setPackage(it) }
+        if (pinned.isNotEmpty()) chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, pinned.toTypedArray())
+        return chooser
     }
+
+    /** WhatsApp and WhatsApp Business, as the manifest's <queries> lets the app see them. */
+    val WHATSAPP_PACKAGES = listOf("com.whatsapp", "com.whatsapp.w4b")
+
+    private fun installed(context: Context, pkg: String): Boolean =
+        runCatching { context.packageManager.getPackageInfo(pkg, 0) }.isSuccess
 
     /** The intent alone, so a test can check its shape through [specOf]. */
     fun shareIntent(uri: Uri): Intent = Intent(Intent.ACTION_SEND).apply {

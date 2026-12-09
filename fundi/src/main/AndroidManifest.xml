@@ -9,6 +9,12 @@
          terms say the app does not read SMS messages; build.gradle.kts checks the merged
          manifest for it. -->
 
+    <!-- To pin WhatsApp at the top of the report's share sheet (UI revamp, December 2026). -->
+    <queries>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+    </queries>
+
     <application
         android:name=".FundiBoraApp"
         android:allowBackup="false"
