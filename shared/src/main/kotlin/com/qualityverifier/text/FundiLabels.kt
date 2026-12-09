@@ -516,6 +516,18 @@ data class FundiLabels(
      * deleted. Everything else (the password fields, sign-out) reads the same in both apps,
      * so it stays Kagua's and stays in one place.
      */
+    // ---- Setup additions (UI revamp, December 2026). In the body, not the constructor: the
+    // constructor is at the Java limit of 255 parameters. Setup is English-only, so SWAHILI
+    // sharing these is no loss (see TRANSLATION STATUS above).
+    /** Under the tools while any is unanswered: the tools come before the first assessment (Grady, 5 Dec 2026). */
+    val setupToolsAnswerAll = "Answer every tool to go on. \"Don't know what this tool is\" is an answer too."
+    /** After setup is saved: register workers, second only to the tools (Nathan, 5 Dec 2026). */
+    val setupTeamTitle = "Do people work with you?"
+    val setupTeamBlurb = "Add them now, so your reports and assessments can name who made each part. " +
+        "You can also do it later from Home."
+    val setupTeamYes = "Yes, add my workers"
+    val setupTeamNo = "No, I work alone"
+
     fun onSettings(base: AuthLabels): AuthLabels = base.copy(
         recordLocationLabel = assessLocationSwitch,
         recordLocationHint = assessLocationHint,

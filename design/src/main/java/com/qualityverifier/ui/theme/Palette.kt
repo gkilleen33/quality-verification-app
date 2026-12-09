@@ -8,36 +8,37 @@ import androidx.compose.ui.unit.dp
  * from the Design, Build, Ship course's design-system method). Change a colour here and every
  * screen follows; no screen should write its own hex.
  *
- * Mood: "workshop: matte, clear, sturdy". Used outdoors, in sun, on cheap phones, by people
+ * Theme: light Wood grain (chosen 5 Dec 2026 from the theme gallery; Grady: "simpler, less
+ * distracting"). Mood: "workshop: matte, clear, sturdy". Used outdoors, in sun, on cheap phones, by people
  * reading in a second language, so: a quiet neutral page, near-black text, and ONE accent,
  * spent only on the main action of each screen (and on a selected control). Everything else
  * is ink, muted grey or a thin line. Status colours (red, green, amber) only ever appear with
  * an icon and a word, never on their own.
  *
- * Contrast on white, measured: Text 17.2:1, Muted 6.9:1 (6.2:1 on the page), Accent 6.4:1 (all pass the 4.5:1
+ * Contrast on white, measured: Text 16.4:1, Muted 6.6:1 (6.1:1 on the page), Accent 6.5:1 (all pass the 4.5:1
  * minimum for body text).
  */
 object Palette {
     // The five roles, plus the line.
-    val Background = Color(0xFFF4F3EF)
+    val Background = Color(0xFFF4F7F5)
     val Surface = Color(0xFFFFFFFF)
-    val Text = Color(0xFF1B1B19)
-    val Muted = Color(0xFF5B5A55)
-    val Border = Color(0xFFDEDCD5)
+    val Text = Color(0xFF18221E)
+    val Muted = Color(0xFF526059)
+    val Border = Color(0xFFDCE5E0)
     /** The main action only. */
-    val Accent = Color(0xFF2E6A45)
+    val Accent = Color(0xFF0F6B4B)
     val OnAccent = Color(0xFFFFFFFF)
     /** The accent pressed or as a quiet fill (selected chips). */
-    val AccentContainer = Color(0xFFE3EFE6)
-    val OnAccentContainer = Color(0xFF173A24)
+    val AccentContainer = Color(0xFFE3F1EA)
+    val OnAccentContainer = Color(0xFF0B3D2B)
 
     // Controls at rest and disabled.
-    val ControlBorder = Color(0xFFB9B7AF)
-    val Disabled = Color(0xFFE6E4DE)
-    val OnDisabled = Color(0xFF75736C)
+    val ControlBorder = Color(0xFF869A90)
+    val Disabled = Color(0xFFE4EAE6)
+    val OnDisabled = Color(0xFF5E6A64)
     /** A neutral tag ("Edit", "Not linked", "Off"). */
-    val Tag = Color(0xFFEDEBE5)
-    val OnTag = Color(0xFF3F3E3A)
+    val Tag = Color(0xFFEAF0EC)
+    val OnTag = Color(0xFF34413B)
 
     // Status, always beside an icon and a word.
     val Danger = Color(0xFFB42318)
@@ -52,7 +53,7 @@ object Palette {
     val OnPromptContainer = Color(0xFF5E3D00)
 
     /** The dim behind the Settings menu. */
-    val Scrim = Color(0xFF1B1B19)
+    val Scrim = Color(0xFF18221E)
 }
 
 /** One corner size for every card, button, field and panel ("soft, not round"); chips are pills. */

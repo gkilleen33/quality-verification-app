@@ -1,5 +1,6 @@
 package com.qualityverifier.fundi.ui.assess
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -251,7 +252,9 @@ fun AssessScreen(
     // the conversation scrolled exactly where it was.
     Box(Modifier.fillMaxSize()) {
         when (stage) {
-            Stage.LOADING -> Box(Modifier.fillMaxSize())
+            Stage.LOADING -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = com.qualityverifier.ui.theme.Palette.Accent)
+            }
 
             Stage.TODAY -> StudioTodayQuestion(
                 labels = labels,
@@ -291,6 +294,8 @@ fun AssessScreen(
             Stage.OPENING_PHOTO -> {
                 val answered = intake ?: return
                 val optional = answered.purpose.photoOptional
+                // The phone's Back goes back to the questions, as Close does.
+                BackHandler { viewModel.leaveCamera(); stage = Stage.INTAKE }
                 CaptureScreen(
                     instruction = labels.photoInstructions[answered.purpose],
                     reviewPhotoPath = review?.path,
@@ -334,6 +339,8 @@ fun AssessScreen(
                 } else {
                     // The shot as shown (row 29); the photograph is kept by its place.
                     val shot = (shownRun ?: current).plan.photos[index]
+                    // The phone's Back goes back to the plan, as Close does, keeping the photos.
+                    BackHandler { viewModel.leaveCamera(); stage = Stage.TALKING }
                     CaptureScreen(
                         instruction = shot.instruction.ifBlank { shot.title },
                         reviewPhotoPath = review?.path,
@@ -366,6 +373,12 @@ fun AssessScreen(
                     stage = Stage.TALKING
                 } else {
                     val shown = shownRun ?: current
+                    // The phone's Back opens the test before, as the on-screen Back does.
+                    BackHandler {
+                        val before = tests.back(current)
+                        revisitingTest = before?.revisiting
+                        if (before == null) stage = Stage.TALKING
+                    }
                     PhysicalTestsScreen(
                         // The question and its buttons as shown (row 29). A tap is recorded by
                         // the option's place, as the option Claude wrote; "Not sure" in the
