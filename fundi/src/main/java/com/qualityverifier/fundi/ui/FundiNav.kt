@@ -1,5 +1,6 @@
 package com.qualityverifier.fundi.ui
 
+import com.qualityverifier.fundi.ui.home.SetupResume
 import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -241,7 +242,7 @@ fun FundiNav() {
                     }
                     // Setup, not home, for an account with no workshop profile: a new
                     // account, or a maker who quit at the terms screen before setup.
-                    TermsStep.SETUP -> navController.navigate(Routes.SETUP_WORKSHOP) {
+                    TermsStep.SETUP -> navController.navigate(Routes.SETUP_WORKSHOP.also { SetupResume.shownThisLaunch = true }) {
                         popUpTo(0) { inclusive = true }
                     }
                     else -> navController.navigate(Routes.HOME) { popUpTo(0) { inclusive = true } }
@@ -398,11 +399,11 @@ fun FundiNav() {
             TeamScreen(
                 labels = labels,
                 onYes = {
-                    navController.navigate(Routes.HOME) { popUpTo(Routes.SETUP_TEAM) { inclusive = true } }
+                    navController.navigate(Routes.HOME) { popUpTo(0) { inclusive = true } }
                     navController.navigate(Routes.WORKERS)
                 },
                 onNo = {
-                    navController.navigate(Routes.HOME) { popUpTo(Routes.SETUP_TEAM) { inclusive = true } }
+                    navController.navigate(Routes.HOME) { popUpTo(0) { inclusive = true } }
                 },
             )
         }
@@ -464,6 +465,10 @@ fun FundiNav() {
                 onNewPiece = { navController.navigate(Routes.NEW_PIECE) },
                 onOpenPiece = { piece -> navController.navigate(Routes.piece(piece.pieceId)) },
                 onCarryOn = openAssessment,
+                onFinishSetup = {
+                    SetupResume.shownThisLaunch = true
+                    navController.navigate(Routes.SETUP_WORKSHOP) { launchSingleTop = true }
+                },
                 onAllPieces = { navController.navigate(Routes.ALL_PIECES) },
                 onWorkers = { navController.navigate(Routes.WORKERS) },
                 onStudios = { navController.navigate(Routes.STUDIOS) },

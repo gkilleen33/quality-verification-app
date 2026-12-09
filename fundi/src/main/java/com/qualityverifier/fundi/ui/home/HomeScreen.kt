@@ -1,5 +1,7 @@
 package com.qualityverifier.fundi.ui.home
 
+import androidx.compose.foundation.border
+import androidx.compose.runtime.LaunchedEffect
 import com.qualityverifier.data.fixes.FixMarks
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -80,6 +82,8 @@ fun HomeScreen(
     onOpenPiece: (PieceSummary) -> Unit,
     /** Reopens an unfinished assessment where it stopped. */
     onCarryOn: (SessionSummary) -> Unit = { },
+    /** Opens workshop setup, for a maker who has not finished it. */
+    onFinishSetup: () -> Unit = { },
     onAllPieces: () -> Unit,
     onWorkers: () -> Unit,
     onStudios: () -> Unit,
@@ -101,6 +105,13 @@ fun HomeScreen(
     val unsent by model.unsent.collectAsState()
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     val fixMarks by container.fixMarks.marked.collectAsState()
+
+    // Setup comes back until it is finished: opened once per launch, then a card.
+    var nudge by remember { mutableStateOf(SetupNudge.NONE) }
+    LaunchedEffect(Unit) {
+        nudge = SetupResume.onHome(runCatching { container.fundiProfiles.load() }.getOrNull(), SetupResume.shownThisLaunch)
+        if (nudge == SetupNudge.OPEN_SETUP) onFinishSetup()
+    }
 
     // Once, for a maker who reached Home without answering the location question. Until they
     // answer, assessments record no point (LocationPreference.records).
@@ -182,6 +193,9 @@ fun HomeScreen(
                 )
             }
         }
+        if (nudge != SetupNudge.NONE) {
+            item { FinishSetupCard(words.finishSetupTitle, words.finishSetupLine, onFinishSetup) }
+        }
         item {
             PrimaryButton(
                 PieceLines.assessLabel(words, loaded = loaded != null, pieces = pieces.size),
@@ -225,6 +239,31 @@ fun HomeScreen(
                 )
             }
         }
+    }
+}
+
+/**
+ * The card for an unfinished workshop setup: the accent's quiet fill, so it reads as a
+ * prompt, not as the main action (that stays the Assess button).
+ */
+@Composable
+fun FinishSetupCard(title: String, line: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Shape.Corner))
+            .background(Palette.AccentContainer)
+            .border(1.dp, Palette.Accent, RoundedCornerShape(Shape.Corner))
+            .clickable(onClickLabel = title, onClick = onClick)
+            .semantics(mergeDescendants = true) { role = Role.Button }
+            .padding(horizontal = Space.L, vertical = Space.L),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Palette.OnAccentContainer, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(line, color = Palette.OnAccentContainer, fontSize = 15.sp)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Palette.OnAccentContainer)
     }
 }
 
