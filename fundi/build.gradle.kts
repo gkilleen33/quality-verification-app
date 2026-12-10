@@ -40,6 +40,7 @@ android {
         // rather than a new top-level one: same repo, same signing key, same store entry
         // when there is one.
         applicationId = "com.qualityverifier.fundibora"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
         minSdk = 24
         targetSdk = 36
         versionCode = 9
@@ -66,6 +67,14 @@ android {
     }
 
     buildTypes {
+        // -Ppreview: a debug build that installs beside the real app (its own package name and
+        // a "Preview" label), for trying a UI branch on a phone without uninstalling anything.
+        if (project.hasProperty("preview")) {
+            getByName("debug") {
+                applicationIdSuffix = ".preview"
+                manifestPlaceholders["appLabel"] = "Fundi Bora Preview"
+            }
+        }
         release {
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
@@ -99,6 +108,8 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // Screenshot tests render with real resources.
+        unitTests.isIncludeAndroidResources = true
     }
 
     // The published terms texts, from the repository's one terms/ folder, which the server
@@ -200,5 +211,12 @@ dependencies {
     implementation(libs.coil.compose)
 
     testImplementation(libs.junit)
+    // Screenshot tests (contact sheet), never in the APK.
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.ui.test.junit4)
+    debugImplementation(libs.androidx.ui.test.manifest)
     testImplementation(libs.kotlinx.coroutines.test)
 }

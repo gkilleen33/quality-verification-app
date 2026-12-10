@@ -1,5 +1,8 @@
 package com.qualityverifier.fundi.ui.assess
 
+import androidx.compose.ui.platform.LocalConfiguration
+import com.qualityverifier.data.fixes.FixMarks
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -133,6 +136,7 @@ fun AssessScreen(
     )
 
     val existing by viewModel.existing.collectAsState()
+    val fixMarks by container.fixMarks.marked.collectAsState()
     val messages by viewModel.messages.collectAsState()
     val run by viewModel.run.collectAsState()
     val sending by viewModel.sending.collectAsState()
@@ -156,14 +160,16 @@ fun AssessScreen(
     val shownTranslations by viewModel.shownTranslations.collectAsState()
     val translationState by viewModel.translationState.collectAsState()
 
-    val labels = FundiLabels.ENGLISH
+    // The intake in the phone's language (UI revamp, December 2026): English, or Kiswahili on
+    // a phone set to Kiswahili. Read through the configuration so a change recomposes.
+    val labels = FundiLabels.forLanguage(LocalConfiguration.current.locales[0]?.language)
     // The language chosen at intake: the language every turn the app writes is in, the
     // submission of a plan's run included — the rule Kagua keeps.
     val reportLabels = ReportLabels.forLanguage(language.code)
     // The conversation's headings and buttons follow the English and Kiswahili switch (row 29),
     // as its replies do, and so do the camera's and the tests' screens, so a Kiswahili
     // conversation does not get English shot counters. The intake, before the switch exists,
-    // stays English.
+    // follows the phone's language (above).
     val shownLabels = FundiLabels.forLanguage(shownLanguage.code)
     val shownReportLabels = ReportLabels.forLanguage(shownLanguage.code)
     // The plan's run as drawn (row 29): its instructions, questions and answer buttons in the
@@ -251,7 +257,9 @@ fun AssessScreen(
     // the conversation scrolled exactly where it was.
     Box(Modifier.fillMaxSize()) {
         when (stage) {
-            Stage.LOADING -> Box(Modifier.fillMaxSize())
+            Stage.LOADING -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = com.qualityverifier.ui.theme.Palette.Accent)
+            }
 
             Stage.TODAY -> StudioTodayQuestion(
                 labels = labels,
@@ -291,11 +299,14 @@ fun AssessScreen(
             Stage.OPENING_PHOTO -> {
                 val answered = intake ?: return
                 val optional = answered.purpose.photoOptional
+                // The phone's Back goes back to the questions, as Close does.
+                BackHandler { viewModel.leaveCamera(); stage = Stage.INTAKE }
                 CaptureScreen(
                     instruction = labels.photoInstructions[answered.purpose],
                     reviewPhotoPath = review?.path,
                     warning = review?.warning,
                     processing = processing,
+                    autoCapture = true,
                     createFile = viewModel::newCaptureFile,
                     // Processed and checked first, as in Kagua. The screen leaves the camera
                     // when the photograph is kept and the intake goes with it (openingSent).
@@ -334,11 +345,14 @@ fun AssessScreen(
                 } else {
                     // The shot as shown (row 29); the photograph is kept by its place.
                     val shot = (shownRun ?: current).plan.photos[index]
+                    // The phone's Back goes back to the plan, as Close does, keeping the photos.
+                    BackHandler { viewModel.leaveCamera(); stage = Stage.TALKING }
                     CaptureScreen(
                         instruction = shot.instruction.ifBlank { shot.title },
                         reviewPhotoPath = review?.path,
                         warning = review?.warning,
                         processing = processing,
+                        autoCapture = true,
                         createFile = viewModel::newCaptureFile,
                         onCaptured = { file ->
                             viewModel.onPhotoCaptured(file, PhotoTarget.PlanShot(index))
@@ -366,6 +380,12 @@ fun AssessScreen(
                     stage = Stage.TALKING
                 } else {
                     val shown = shownRun ?: current
+                    // The phone's Back opens the test before, as the on-screen Back does.
+                    BackHandler {
+                        val before = tests.back(current)
+                        revisitingTest = before?.revisiting
+                        if (before == null) stage = Stage.TALKING
+                    }
                     PhysicalTestsScreen(
                         // The question and its buttons as shown (row 29). A tap is recorded by
                         // the option's place, as the option Claude wrote; "Not sure" in the
@@ -410,6 +430,8 @@ fun AssessScreen(
                 onSend = viewModel::send,
                 onRequestDetail = viewModel::requestDetail,
                 onAskAboutImprovement = viewModel::askAboutImprovement,
+                fixedOf = { number -> FixMarks.key(sessionId, number) in fixMarks },
+                onFixed = { number, fixed -> container.fixMarks.set(sessionId, number, fixed) },
                 openPage = pageReply?.let { it to pagePosition },
                 onOpenPage = { reply, position -> pageReply = reply; pagePosition = position },
                 onClosePage = { pageReply = null },
@@ -477,6 +499,9 @@ private fun Conversation(
     onRequestDetail: (DetailKind, String) -> Unit,
     /** A question on an improvement's page (row 43): its number, its title, the maker's words. */
     onAskAboutImprovement: (Int, String, String) -> Unit,
+    /** Whether the newest list's improvement with this number is marked fixed (UI revamp). */
+    fixedOf: (Int) -> Boolean,
+    onFixed: (Int, Boolean) -> Unit,
     /** The improvement page open: the reply's message id and the row's place in its list. */
     openPage: Pair<String, Int>?,
     onOpenPage: (String, Int) -> Unit,
@@ -598,6 +623,8 @@ private fun Conversation(
                                 ?.let { request -> { kind: DetailKind, number: Int -> request(kind, message.id, number) } },
                             pages = pages,
                             onOpenImprovement = { position -> onOpenPage(message.id, position) },
+                            photoOf = { finding -> finding.mark?.let { photoNumbered(messages, it.photo, photoNumbers) } },
+                            fixedOf = { number -> message.id == latestDiagnosisId && fixedOf(number) },
                         )
                     // Written by the app on the maker's behalf. The model reads every
                     // word; the maker sees what they did — which purpose, which photos —
@@ -718,6 +745,8 @@ private fun Conversation(
             onFinish = { onFinishList(replyId) },
             onClose = onClosePage,
             statusRows = { TurnStatusRows(error, unanswered, onRetry, onDismissError) },
+            fixed = if (current) fixedOf(row.number) else null,
+            onFixed = { onFixed(row.number, it) },
         )
     }
 
@@ -825,6 +854,9 @@ private fun AssistantTurn(
     pages: PageQuestions,
     /** Opens the page of the row at this position in the reply's list (row 43). */
     onOpenImprovement: (Int) -> Unit,
+    /** The photo an improvement names, by path; drawn on its row. */
+    photoOf: (Finding) -> String? = { null },
+    fixedOf: (Int) -> Boolean = { false },
 ) {
     val content = parseAssistantContent(message.text)
     // Prompt E's list, or an older reply drawn as one by the phone (row 54).
@@ -844,7 +876,7 @@ private fun AssistantTurn(
         // maker came for. Above the list, as the mockup has it.
         content.verdict?.let { VerdictCard(it, verdictCardProblems(content), reportLabels) }
         if (list != null) {
-            ImprovementList(list, improvementRows(list, pages), labels, reportLabels, onOpen = onOpenImprovement)
+            ImprovementList(list, improvementRows(list, pages), labels, reportLabels, onOpen = onOpenImprovement, photoOf = photoOf, fixedOf = fixedOf)
         } else {
             // A reply with nothing to fix on any finding keeps the card it was drawn with.
             content.diagnosis?.let {

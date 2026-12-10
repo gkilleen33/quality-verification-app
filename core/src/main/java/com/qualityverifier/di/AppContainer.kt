@@ -161,6 +161,9 @@ class AppContainer(
      */
     val locationPreference = LocationPreference(appContext, locationAnswerRequired)
 
+    /** Improvements the maker marked fixed themselves (UI revamp); cleared by [localAccount]. */
+    val fixMarks = com.qualityverifier.data.fixes.FixMarks(appContext)
+
     /**
      * Photos, and the camera metadata kept beside them. The location switch also decides
      * whether a photo's own GPS is kept: off means the camera's point is never sent either.
@@ -202,6 +205,7 @@ class AppContainer(
             database.clearAllTables()
             images.deleteAll()
             if (locationAnswerRequired) locationPreference.forget()
+            fixMarks.clear()
         },
     ).also {
         // An install from v0.3.0 still signed in: its tokens name the owner, so record it

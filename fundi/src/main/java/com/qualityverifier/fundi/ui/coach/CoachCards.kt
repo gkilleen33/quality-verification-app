@@ -1,5 +1,21 @@
 package com.qualityverifier.fundi.ui.coach
 
+import com.qualityverifier.ui.parts.ChipView
+import com.qualityverifier.ui.parts.Chip
+import com.qualityverifier.text.severityCounts
+import androidx.compose.foundation.layout.FlowRow
+import com.qualityverifier.ui.theme.Shape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import java.io.File
+import coil.compose.AsyncImage
+import com.qualityverifier.ui.parts.Callout
+import com.qualityverifier.ui.parts.CardRow
+import com.qualityverifier.ui.parts.Parts
+import com.qualityverifier.ui.parts.RowCard
+import com.qualityverifier.ui.parts.lineStyle
+import com.qualityverifier.ui.theme.Palette
+import com.qualityverifier.ui.theme.Space
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -286,77 +302,77 @@ fun ImprovementList(
     /** Opens the page of the row at this position in [rows]. */
     onOpen: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    /** The photo an improvement names, by path on this phone; null for none. Drawn on its row. */
+    photoOf: (Finding) -> String? = { null },
+    /** Whether the improvement with this number is marked fixed by the maker. */
+    fixedOf: (Int) -> Boolean = { false },
 ) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        val callout = customersNoticeFirst(rows)
-        if (callout.isNotBlank()) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(labels.customersNoticeFirst, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text(callout, style = MaterialTheme.typography.bodyLarge)
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.L)) {
+        // The answer first (UI revamp, December 2026): how many to fix, and how bad, in one
+        // line before any detail. Each count is the severity's icon and word, never colour alone.
+        if (rows.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.S)) {
+                Text(labels.toFix(rows.size), color = Parts.Ink, fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.L), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+                    severityCounts(rows).forEach { (severity, count) ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.XS)) {
+                            Text("$count", color = Parts.Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            SeverityBadge(severity, reportLabels)
+                        }
+                    }
+                }
+                val fixed = rows.count { fixedOf(it.number) }
+                if (fixed > 0) {
+                    ChipView(Chip.linked(labels.markedFixedOf(fixed, rows.size)))
                 }
             }
         }
+        val callout = customersNoticeFirst(rows)
+        if (callout.isNotBlank()) Callout(labels.customersNoticeFirst, callout)
 
         if (rows.isNotEmpty()) {
-            Card(
-                Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            ) {
+            RowCard {
                 rows.forEachIndexed { position, row ->
-                    if (position > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    ImprovementRowItem(row, labels, reportLabels, onClick = { onOpen(position) })
+                    val finding = row.finding
+                    CardRow(
+                        title = finding.title,
+                        // The row's own line only when it says more than the title.
+                        line = finding.rowLine.takeIf { it.isNotBlank() && it.trim() != finding.title.trim() },
+                        onClick = { onOpen(position) },
+                        onClickLabel = labels.openImprovement,
+                        divider = position > 0,
+                        top = { SeverityBadge(finding.severity, reportLabels) },
+                        chip = Chip.linked(labels.fixedTag).takeIf { fixedOf(row.number) },
+                        // Its own photo beside it, so the row is recognised before it is read.
+                        leading = photoOf(finding)?.let { path ->
+                            {
+                                AsyncImage(
+                                    model = File(path),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(56.dp).clip(RoundedCornerShape(Shape.Small)),
+                                )
+                            }
+                        },
+                        extra = if (row.questions > 0) {
+                            { Text(labels.questions(row.questions), style = lineStyle, color = Parts.Muted) }
+                        } else null,
+                    )
                 }
             }
         }
 
         if (diagnosis.awaitingCheck) {
-            Label(labels.oneCheckHeading)
-            Text(diagnosis.oneCheck, style = MaterialTheme.typography.bodyLarge)
-        }
-    }
-}
-
-@Composable
-private fun ImprovementRowItem(row: ImprovementRow, labels: FundiLabels, reportLabels: ReportLabels, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clickable(onClickLabel = labels.openImprovement, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            SeverityBadge(row.finding.severity, reportLabels)
-            Text(row.finding.title, style = MaterialTheme.typography.titleMedium)
-            if (row.finding.rowLine.isNotBlank()) {
+            RowCard(heading = labels.oneCheckHeading.lowercase().replaceFirstChar { it.uppercase() }) {
                 Text(
-                    row.finding.rowLine,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (row.questions > 0) {
-                Text(
-                    labels.questions(row.questions),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    diagnosis.oneCheck,
+                    color = Parts.Ink,
+                    fontSize = 18.sp,
+                    lineHeight = 26.sp,
+                    modifier = Modifier.padding(start = Space.L, end = Space.L, bottom = Space.L, top = Space.XS),
                 )
             }
         }
-        // Decorative: the row's click label says what a tap does.
-        Icon(
-            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
@@ -376,11 +392,11 @@ internal fun SeverityBadge(severity: Severity, reportLabels: ReportLabels) {
         Severity.COSMETIC -> Icons.Filled.Brush
         Severity.UNKNOWN -> return
     }
-    val tint = if (severity == Severity.SERIOUS) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    val tint = if (severity == Severity.SERIOUS) Palette.Danger else Parts.Muted
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.XS)) {
         // The word beside it is what a screen reader reads.
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
-        Text(name, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(name, color = if (severity == Severity.SERIOUS) Palette.Danger else Parts.Muted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

@@ -1,6 +1,24 @@
 package com.qualityverifier.fundi.ui.home
 
+import androidx.compose.foundation.border
+import androidx.compose.runtime.LaunchedEffect
+import com.qualityverifier.data.fixes.FixMarks
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Text
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import com.qualityverifier.domain.SessionSummary
+import com.qualityverifier.ui.theme.Palette
+import com.qualityverifier.ui.theme.Shape
+import com.qualityverifier.ui.theme.Space
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -62,6 +80,10 @@ fun HomeScreen(
     model: PiecesViewModel,
     onNewPiece: () -> Unit,
     onOpenPiece: (PieceSummary) -> Unit,
+    /** Reopens an unfinished assessment where it stopped. */
+    onCarryOn: (SessionSummary) -> Unit = { },
+    /** Opens workshop setup, for a maker who has not finished it. */
+    onFinishSetup: () -> Unit = { },
     onAllPieces: () -> Unit,
     onWorkers: () -> Unit,
     onStudios: () -> Unit,
@@ -82,6 +104,14 @@ fun HomeScreen(
     val syncing by model.syncing.collectAsState()
     val unsent by model.unsent.collectAsState()
     var menuOpen by rememberSaveable { mutableStateOf(false) }
+    val fixMarks by container.fixMarks.marked.collectAsState()
+
+    // Setup comes back until it is finished: opened once per launch, then a card.
+    var nudge by remember { mutableStateOf(SetupNudge.NONE) }
+    LaunchedEffect(Unit) {
+        nudge = SetupResume.onHome(runCatching { container.fundiProfiles.load() }.getOrNull(), SetupResume.shownThisLaunch)
+        if (nudge == SetupNudge.OPEN_SETUP) onFinishSetup()
+    }
 
     // Once, for a maker who reached Home without answering the location question. Until they
     // answer, assessments record no point (LocationPreference.records).
@@ -130,7 +160,7 @@ fun HomeScreen(
             ) {
                 Wordmark("Fundi Bora", Modifier.weight(1f))
                 IconButton(onClick = { menuOpen = true }) {
-                    Icon(Icons.Outlined.Settings, contentDescription = words.settings, tint = Parts.Brand, modifier = Modifier.size(26.dp))
+                    Icon(Icons.Outlined.Settings, contentDescription = words.settings, tint = Parts.Ink, modifier = Modifier.size(26.dp))
                 }
             }
         }
@@ -152,6 +182,20 @@ fun HomeScreen(
                 )
             }
         }
+        // Start where they left off (UI revamp, December 2026): an unfinished assessment comes
+        // before everything else, one tap from where it stopped.
+        PieceLines.carryOn(pieces)?.let { piece ->
+            item {
+                CarryOnCard(
+                    title = words.carryOn + ": " + pieceName(piece),
+                    line = PieceLines.carryOnLine(piece),
+                    onClick = { onCarryOn(piece.newest.summary) },
+                )
+            }
+        }
+        if (nudge != SetupNudge.NONE) {
+            item { FinishSetupCard(words.finishSetupTitle, words.finishSetupLine, onFinishSetup) }
+        }
         item {
             PrimaryButton(
                 PieceLines.assessLabel(words, loaded = loaded != null, pieces = pieces.size),
@@ -170,7 +214,7 @@ fun HomeScreen(
                             pieceName(piece),
                             // A name, studio or worker change kept on this phone until the
                             // next sync (row 6), as the piece card said it.
-                            line = PieceLines.line(piece.newest) +
+                            line = PieceLines.line(piece.newest, FixMarks.countFor(fixMarks, piece.newest.summary.id)) +
                                 if (piece.pieceId in unsent) " · " + FundiLabels.ENGLISH.notSentYet else "",
                             chip = Chip.new(words.newTag).takeIf { PieceLines.isNew(piece, at) },
                             onClick = { onOpenPiece(piece) },
@@ -178,7 +222,7 @@ fun HomeScreen(
                         )
                     }
                     if (PieceLines.showsAll(pieces.size)) {
-                        CardRow(words.allPiecesCount(pieces.size), onClick = onAllPieces, divider = true, titleColor = Parts.Brand)
+                        CardRow(words.allPiecesCount(pieces.size), onClick = onAllPieces, divider = true, titleColor = Parts.Ink)
                     }
                 }
             }
@@ -195,6 +239,52 @@ fun HomeScreen(
                 )
             }
         }
+    }
+}
+
+/**
+ * The card for an unfinished workshop setup: the accent's quiet fill, so it reads as a
+ * prompt, not as the main action (that stays the Assess button).
+ */
+@Composable
+fun FinishSetupCard(title: String, line: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Shape.Corner))
+            .background(Palette.AccentContainer)
+            .border(1.dp, Palette.Accent, RoundedCornerShape(Shape.Corner))
+            .clickable(onClickLabel = title, onClick = onClick)
+            .semantics(mergeDescendants = true) { role = Role.Button }
+            .padding(horizontal = Space.L, vertical = Space.L),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Palette.OnAccentContainer, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(line, color = Palette.OnAccentContainer, fontSize = 15.sp)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Palette.OnAccentContainer)
+    }
+}
+
+/** The dark card at the top of Home for an unfinished assessment. */
+@Composable
+private fun CarryOnCard(title: String, line: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Shape.Corner))
+            .background(Palette.Text)
+            .clickable(onClickLabel = title, onClick = onClick)
+            .semantics(mergeDescendants = true) { role = Role.Button }
+            .padding(horizontal = Space.L, vertical = Space.L),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Palette.Surface, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(line, color = Palette.Surface.copy(alpha = 0.8f), fontSize = 15.sp)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Palette.Surface)
     }
 }
 

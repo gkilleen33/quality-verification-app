@@ -25,11 +25,11 @@ private fun Page(content: @Composable () -> Unit) {
 
 @Preview(widthDp = 360, name = "A card of rows")
 @Composable
-private fun RowCardPreview() = Page {
+internal fun RowCardPreview() = Page {
     RowCard(heading = "My pieces") {
         CardRow("Daybed", line = "4 improvements · checked 20 Nov", onClick = {}, chip = Chip.new("New"))
         CardRow("Sofa frame", line = "4 improvements · checked 13 Nov", onClick = {}, divider = true)
-        CardRow("All my pieces (5)", onClick = {}, divider = true, titleColor = Parts.Brand)
+        CardRow("All my pieces (5)", onClick = {}, divider = true, titleColor = Parts.Ink)
     }
     RowCard(heading = "About this piece") {
         CardRow("Name", line = "Daybed", onClick = {}, chip = Chip.neutral("Edit"), chevron = false)
@@ -39,7 +39,7 @@ private fun RowCardPreview() = Page {
 
 @Preview(widthDp = 360, name = "Radio rows and a greyed button")
 @Composable
-private fun RadioPreview() = Page {
+internal fun RadioPreview() = Page {
     RowCard(heading = "What are you working on?") {
         CardRow("Table", radio = true, onClick = {})
         CardRow("Chair", radio = false, onClick = {}, divider = true)
@@ -54,7 +54,7 @@ private fun RadioPreview() = Page {
 
 @Preview(widthDp = 360, name = "Status boxes")
 @Composable
-private fun StatusPreview() = Page {
+internal fun StatusPreview() = Page {
     StatusBox(
         StatusKind.FAILURE,
         "Fundi Bora can't reach the server",
@@ -68,7 +68,7 @@ private fun StatusPreview() = Page {
 
 @Preview(widthDp = 360, name = "Buttons, back bar, title, callout")
 @Composable
-private fun ButtonsPreview() = Page {
+internal fun ButtonsPreview() = Page {
     BackBar("Home", onBack = {}, right = "Daybed")
     ScreenTitle("Daybed", line = "For: My own job")
     Callout("What it means for you", "The table may start to wobble within months of daily use.")
@@ -78,7 +78,7 @@ private fun ButtonsPreview() = Page {
 
 @Preview(widthDp = 360, heightDp = 760, name = "Welcome")
 @Composable
-private fun WelcomePreview() = QualityVerifierTheme(darkTheme = false) {
+internal fun WelcomePreview() = QualityVerifierTheme(darkTheme = false) {
     Column(Modifier.background(Parts.Page)) {
         WelcomeContent(
             wordmark = "Fundi Bora",
@@ -99,7 +99,7 @@ private fun WelcomePreview() = QualityVerifierTheme(darkTheme = false) {
 
 @Preview(widthDp = 360, heightDp = 640, name = "Settings menu")
 @Composable
-private fun SettingsMenuPreview() = QualityVerifierTheme(darkTheme = false) {
+internal fun SettingsMenuPreview() = QualityVerifierTheme(darkTheme = false) {
     // The menu is a popup; drawn here as its panel's rows inside a card, which is how it looks.
     Column(Modifier.background(Parts.Page).padding(16.dp)) {
         RowCard(heading = "Settings") {

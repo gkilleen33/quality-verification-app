@@ -31,6 +31,10 @@ data class FundiScreenLabels(
     val myPieces: String = "My pieces",
     val myPiecesEmpty: String = "Each piece you assess appears here, newest first.",
     val newTag: String = "New",
+    /** Home's card for an assessment started and not finished: "Carry on: Daybed". */
+    val carryOn: String = "Carry on",
+    val finishSetupTitle: String = "Finish setting up your workshop",
+    val finishSetupLine: String = "So the advice fits your tools",
     val yourWorkshop: String = "Your workshop",
     val myWorkers: String = "My workers",
     val studiosIWorkFor: String = "Studios I work for",

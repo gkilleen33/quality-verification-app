@@ -24,6 +24,7 @@ android {
 
     defaultConfig {
         applicationId = "com.qualityverifier"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
         minSdk = 24
         targetSdk = 36
         versionCode = 9
@@ -54,6 +55,14 @@ android {
     }
 
     buildTypes {
+        // -Ppreview: a debug build that installs beside the real app (its own package name and
+        // a "Preview" label), for trying a UI branch on a phone without uninstalling anything.
+        if (project.hasProperty("preview")) {
+            getByName("debug") {
+                applicationIdSuffix = ".preview"
+                manifestPlaceholders["appLabel"] = "Kagua Preview"
+            }
+        }
         release {
             // A stable signing key is what lets a new build install over an older one.
             // Debug keys are generated per machine and per CI run, so builds signed with
@@ -90,6 +99,8 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // Screenshot tests render with real resources.
+        unitTests.isIncludeAndroidResources = true
     }
 
     packaging {
@@ -131,5 +142,12 @@ dependencies {
     implementation(libs.zxing)
 
     testImplementation(libs.junit)
+    // Screenshot tests (contact sheet), never in the APK.
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.ui.test.junit4)
+    debugImplementation(libs.androidx.ui.test.manifest)
     testImplementation(libs.kotlinx.coroutines.test)
 }

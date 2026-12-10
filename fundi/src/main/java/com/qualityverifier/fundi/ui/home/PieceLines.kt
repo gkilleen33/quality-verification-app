@@ -66,11 +66,32 @@ object PieceLines {
         else line(assessment.improvements, assessment.summary.updatedAt)
 
     /**
+     * An assessment's line with the maker's own fix marks (UI revamp): "2 of 4 marked fixed ·
+     * checked 20 Nov" once any is marked, else [line] as before.
+     */
+    fun line(assessment: PieceAssessment, fixed: Int): String {
+        val total = assessment.improvements
+        if (fixed <= 0 || total == null || total <= 0 || assessment.summary.messageCount <= 1) return line(assessment)
+        return "${minOf(fixed, total)} of $total marked fixed · checked " + day(assessment.summary.updatedAt)
+    }
+
+    /**
      * "Assess your first piece" once the list has loaded and is empty (P20), else "Assess a
      * new piece". Never "first" while the pieces are still being read.
      */
     fun assessLabel(words: FundiScreenLabels, loaded: Boolean, pieces: Int): String =
         if (loaded && pieces == 0) words.assessFirstPiece else words.assessNewPiece
+
+    /**
+     * The piece Home offers to carry on (UI revamp, December 2026: "start where they left off"):
+     * the newest piece whose newest assessment was started and has no reply yet. Null when
+     * every piece's newest assessment has its reply.
+     */
+    fun carryOn(pieces: List<PieceSummary>): PieceSummary? =
+        pieces.firstOrNull { it.newest.summary.messageCount <= 1 }
+
+    /** The carry-on card's second line: "Started 20 Nov". */
+    fun carryOnLine(piece: PieceSummary): String = "Started " + day(piece.newest.summary.createdAt)
 
     /** Whether Home adds the row "All my pieces (N)": only when there are more than it lists. */
     fun showsAll(pieces: Int): Boolean = pieces > HOME_COUNT

@@ -1,38 +1,36 @@
 package com.qualityverifier.fundi.ui.coach
 
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.Icons
+import com.qualityverifier.fundi.ui.speech.rememberReadAloud
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,8 +41,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.qualityverifier.domain.DefectMark
 import com.qualityverifier.domain.Finding
@@ -56,6 +54,19 @@ import com.qualityverifier.text.ImprovementPaging
 import com.qualityverifier.text.ImprovementRow
 import com.qualityverifier.text.PageExchange
 import com.qualityverifier.text.ReportLabels
+import com.qualityverifier.ui.parts.BackBar
+import com.qualityverifier.ui.parts.ButtonState
+import com.qualityverifier.ui.parts.Callout
+import com.qualityverifier.ui.parts.ExpandRow
+import com.qualityverifier.ui.parts.Parts
+import com.qualityverifier.ui.parts.PrimaryButton
+import com.qualityverifier.ui.parts.RowCard
+import com.qualityverifier.ui.parts.SecondaryButton
+import com.qualityverifier.ui.parts.SectionLabel
+import com.qualityverifier.ui.parts.lineStyle
+import com.qualityverifier.ui.theme.Palette
+import com.qualityverifier.ui.theme.Shape
+import com.qualityverifier.ui.theme.Space
 import java.io.File
 
 /**
@@ -70,6 +81,11 @@ import java.io.File
  * about this improvement", a chat about this improvement only; then "Previous improvement" and
  * "Next improvement". Everything above the chat is drawn from the stored reply, so the page
  * reads with no signal; a detail not yet written needs the network, as on the list before.
+ *
+ * UI revamp (December 2026): drawn from the shared parts like every other screen. The back bar
+ * names the list; "Next improvement" is the page's one filled button, so the step forward is
+ * the one solid thing; the customer line is a callout; the details are accordion rows that
+ * TalkBack reads as open or closed; the question box has a visible label, not a placeholder.
  */
 @Composable
 fun ImprovementPage(
@@ -97,6 +113,9 @@ fun ImprovementPage(
     onClose: () -> Unit,
     /** The failed-turn and unanswered-turn rows, as the conversation draws them. */
     statusRows: @Composable () -> Unit,
+    /** Marked fixed by the maker (UI revamp); null where it cannot be marked, such as an older reply. */
+    fixed: Boolean? = null,
+    onFixed: (Boolean) -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
     val row = rows.getOrNull(position) ?: return
@@ -105,113 +124,94 @@ fun ImprovementPage(
     // keeps the place on this one.
     val scroll = rememberSaveable(position, saver = ScrollState.Saver) { ScrollState(0) }
 
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(labels.allImprovements)
-                }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    labels.improvementOf(position + 1, rows.size),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    Column(Modifier.fillMaxSize().background(Parts.Page).systemBarsPadding().imePadding()) {
+        BackBar(labels.allImprovements, onClose, right = labels.improvementOf(position + 1, rows.size))
+
+        Column(
+            Modifier.weight(1f).verticalScroll(scroll).padding(horizontal = Space.L, vertical = Space.L),
+            verticalArrangement = Arrangement.spacedBy(Space.XL),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.S)) {
+                SeverityBadge(finding.severity, reportLabels)
+                Text(finding.title, color = Parts.Ink, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold)
+            }
+
+            // Their own photo with a ring on the problem, first and large (UI revamp, December
+            // 2026): the maker recognises it before reading. Drawn at the photo's own shape so
+            // the ring sits where the mark says. A tap opens the full viewer.
+            photoOf(finding)?.let { (path, mark) -> MarkedPhoto(path, mark, labels.seeOnPhoto) { onOpenMark(path, mark) } }
+
+            // Listen instead of reading, in the language shown, when the phone has that voice.
+            val reader = rememberReadAloud(labels.code)
+            if (reader.available) {
+                SecondaryButton(
+                    if (reader.speaking) labels.stopListening else labels.listen,
+                    onClick = { reader.speak(labels.readAloudText(finding.title, finding.customerLine, finding.fixLine, finding.toolLine)) },
+                    icon = if (reader.speaking) Icons.Filled.Stop else Icons.AutoMirrored.Filled.VolumeUp,
                 )
             }
 
-            Column(
-                Modifier.weight(1f).verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SeverityBadge(finding.severity, reportLabels)
-                    Text(finding.title, style = MaterialTheme.typography.titleMedium)
-                }
+            if (finding.customerLine.isNotBlank()) Callout(labels.customerThinks, finding.customerLine)
 
-                if (finding.customerLine.isNotBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Heading(labels.customerThinks)
-                            Text(finding.customerLine, style = MaterialTheme.typography.bodyLarge)
-                        }
+            if (finding.fixLine.isNotBlank()) {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.S)) {
+                    SectionLabel(labels.howToFix)
+                    // The largest text on the page: what the maker acts on (P7).
+                    Text(finding.fixLine, color = Parts.Ink, fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold)
+                    if (finding.toolLine.isNotBlank()) {
+                        Text(finding.toolLine, style = lineStyle, color = Parts.Muted)
                     }
                 }
-
-                if (finding.fixLine.isNotBlank()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Heading(labels.howToFix)
-                        Text(finding.fixLine, style = MaterialTheme.typography.titleLarge)
-                    }
-                }
-
-                if (finding.toolLine.isNotBlank()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Label(labels.toolLineLabel)
-                        Text(finding.toolLine, style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-
-                photoOf(finding)?.let { (path, mark) ->
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Heading(labels.seeOnPhoto)
-                        AsyncImage(
-                            model = File(path),
-                            contentDescription = labels.seeOnPhoto,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(width = 160.dp, height = 120.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClickLabel = labels.seeOnPhoto) { onOpenMark(path, mark) },
-                        )
-                    }
-                }
-
-                DetailList(finding, labels, details, onRequestDetail)
-
-                PageChat(row, labels, exchanges, onAsk, sending)
-
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val previous = ImprovementPaging.previous(position)
-                    val forward = ImprovementPaging.forward(position, rows.size)
-                    OutlinedButton(
-                        onClick = { previous?.let(onGoTo) },
-                        enabled = previous != null,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    ) { Text(labels.previousImprovement, textAlign = TextAlign.Center) }
-                    // The last page ends on a designed screen, not a greyed-out Next (row 56, P17).
-                    when (forward) {
-                        is ImprovementPaging.Forward.Page -> OutlinedButton(
-                            onClick = { onGoTo(forward.position) },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                        ) { Text(labels.forwardLabel(forward), textAlign = TextAlign.Center) }
-                        ImprovementPaging.Forward.Closing -> Button(
-                            onClick = onFinish,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                        ) { Text(labels.forwardLabel(forward), textAlign = TextAlign.Center) }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
             }
 
-            statusRows()
+            // The maker's own record that it is done: never the app's claim (see FixMarks).
+            if (fixed != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+                    SecondaryButton(
+                        if (fixed) labels.markedFixed else labels.markFixed,
+                        onClick = { onFixed(!fixed) },
+                        icon = Icons.Filled.Check,
+                    )
+                    if (fixed) Text(labels.markedFixedNote, style = lineStyle, color = Parts.Muted)
+                }
+            }
+
+            DetailList(finding, labels, details, onRequestDetail)
+
+            PageChat(row, labels, exchanges, onAsk, sending)
+
+            // Next is the page's one filled button; Previous steps back quietly beside it.
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.M)) {
+                val previous = ImprovementPaging.previous(position)
+                val forward = ImprovementPaging.forward(position, rows.size)
+                SecondaryButton(
+                    labels.previousImprovement,
+                    onClick = { previous?.let(onGoTo) },
+                    state = if (previous != null) ButtonState.Ready else ButtonState(missing = ""),
+                    modifier = Modifier.weight(1f),
+                )
+                // The last page ends on a designed screen, not a greyed-out Next (row 56, P17).
+                PrimaryButton(
+                    labels.forwardLabel(forward),
+                    onClick = {
+                        when (forward) {
+                            is ImprovementPaging.Forward.Page -> onGoTo(forward.position)
+                            ImprovementPaging.Forward.Closing -> onFinish()
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
+
+        statusRows()
     }
 }
 
 /**
- * The four detail buttons as one list (rows 37 and 49). A tap opens the answer in place when
- * the reply, a prefetch or an earlier tap already holds it, and otherwise asks Claude for it; a
- * second tap closes it.
+ * The four details as accordion rows in one card (rows 37 and 49). A tap opens the answer in
+ * place when the reply, a prefetch or an earlier tap already holds it, and otherwise asks Claude
+ * for it; a second tap closes it.
  */
 @Composable
 private fun DetailList(
@@ -222,55 +222,25 @@ private fun DetailList(
 ) {
     // Saved across rotation, per improvement and button.
     var open by rememberSaveable(finding.title) { mutableStateOf(emptySet<String>()) }
-    Card(
-        Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
+    RowCard {
         DetailKind.entries.forEachIndexed { index, kind ->
-            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             val key = DetailKey(kind, finding.title.trim())
             val text = kind.storedIn(finding).ifBlank { details.answers[key].orEmpty() }
             val writing = key in details.pending
             val isOpen = kind.name in open
-            val enabled = text.isNotBlank() || writing || onRequestDetail != null
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clickable(enabled = enabled) {
-                        open = if (isOpen) open - kind.name else open + kind.name
-                        if (!isOpen && text.isBlank() && !writing) onRequestDetail?.invoke(kind, finding.title.trim())
-                    }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            ExpandRow(
+                title = labels.detailLabel(kind),
+                open = isOpen,
+                divider = index > 0,
+                enabled = text.isNotBlank() || writing || onRequestDetail != null,
+                onToggle = {
+                    open = if (isOpen) open - kind.name else open + kind.name
+                    if (!isOpen && text.isBlank() && !writing) onRequestDetail?.invoke(kind, finding.title.trim())
+                },
             ) {
-                Text(
-                    labels.detailLabel(kind),
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                // Decorative: the row's text says what it opens, and the answer below shows it opened.
-                Icon(
-                    if (isOpen) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (isOpen) {
                 when {
-                    text.isNotBlank() -> Text(
-                        text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                    )
-                    writing -> Text(
-                        labels.detailWriting,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                    )
+                    text.isNotBlank() -> Text(text, color = Parts.Ink, fontSize = 17.sp, lineHeight = 26.sp)
+                    writing -> Text(labels.detailWriting, style = lineStyle, color = Parts.Muted)
                 }
             }
         }
@@ -290,57 +260,80 @@ private fun PageChat(
     onAsk: ((String) -> Unit)?,
     sending: Boolean,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Heading(labels.askThisImprovement)
+    Column(verticalArrangement = Arrangement.spacedBy(Space.M)) {
+        SectionLabel(labels.askThisImprovement)
         exchanges.forEachIndexed { index, exchange ->
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth(0.85f),
-                ) {
-                    Text(
-                        exchange.question,
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
-                }
+                Text(
+                    exchange.question,
+                    color = Parts.Ink,
+                    fontSize = 17.sp,
+                    lineHeight = 24.sp,
+                    modifier = Modifier
+                        .fillMaxWidth(0.85f)
+                        .clip(RoundedCornerShape(Shape.Corner))
+                        .background(Palette.Tag)
+                        .padding(horizontal = Space.M, vertical = Space.S),
+                )
             }
             val answer = exchange.answer
             when {
-                answer != null -> Text(answer, style = MaterialTheme.typography.bodyLarge)
+                answer != null -> Text(answer, color = Parts.Ink, fontSize = 17.sp, lineHeight = 26.sp)
                 // Only the newest question can be the turn in flight.
-                sending && index == exchanges.lastIndex -> Text(
-                    labels.detailWriting,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                sending && index == exchanges.lastIndex -> Text(labels.detailWriting, style = lineStyle, color = Parts.Muted)
             }
         }
         if (onAsk != null) {
             var text by rememberSaveable(row.key.number, row.key.title) { mutableStateOf("") }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    placeholder = { Text(labels.replyHint) },
-                    modifier = Modifier.weight(1f),
-                )
-                Button(
-                    onClick = {
-                        onAsk(text)
-                        text = ""
-                    },
-                    enabled = text.isNotBlank(),
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text(labels.send) }
-            }
+            // A visible label that stays when typing starts, not a placeholder that disappears.
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text(labels.replyHint) },
+                shape = RoundedCornerShape(Shape.Corner),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            SecondaryButton(
+                labels.send,
+                onClick = {
+                    onAsk(text)
+                    text = ""
+                },
+                state = if (text.isNotBlank()) ButtonState.Ready else ButtonState(missing = ""),
+            )
         }
     }
 }
 
-/** A section heading on the page: sentence case, a step above body text. */
+/** The improvement's photo at its own shape, with a ring where the mark is. */
 @Composable
-private fun Heading(text: String) {
-    Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+private fun MarkedPhoto(path: String, mark: DefectMark, label: String, onOpen: () -> Unit) {
+    var ratio by remember(path) { mutableFloatStateOf(4f / 3f) }
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .aspectRatio(ratio)
+            .clip(RoundedCornerShape(Shape.Corner))
+            .clickable(onClickLabel = label, onClick = onOpen),
+    ) {
+        AsyncImage(
+            model = File(path),
+            contentDescription = label,
+            contentScale = ContentScale.FillBounds,
+            onSuccess = { state ->
+                val size = state.painter.intrinsicSize
+                if (size.width > 0f && size.height > 0f) ratio = size.width / size.height
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        val ring = 44.dp
+        Box(
+            Modifier
+                .offset(x = maxWidth * mark.x.toFloat() - ring / 2, y = maxHeight * mark.y.toFloat() - ring / 2)
+                .size(ring)
+                .border(3.dp, Color.White, CircleShape)
+                .padding(3.dp)
+                .border(3.dp, Palette.Accent, CircleShape),
+        )
+    }
 }

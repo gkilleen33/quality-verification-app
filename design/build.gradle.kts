@@ -54,6 +54,8 @@ android {
     // SettingsViewModelTest runs a view model on the plain JVM, as :fundi's tests do.
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // Screenshot tests render with real resources.
+        unitTests.isIncludeAndroidResources = true
     }
 }
 
@@ -82,5 +84,12 @@ dependencies {
     debugImplementation(libs.androidx.ui.tooling)
 
     testImplementation(libs.junit)
+    // Screenshot tests (contact sheet), never in the APK.
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.ui.test.junit4)
+    debugImplementation(libs.androidx.ui.test.manifest)
     testImplementation(libs.kotlinx.coroutines.test)
 }

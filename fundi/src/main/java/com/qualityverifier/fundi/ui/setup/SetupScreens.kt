@@ -231,7 +231,8 @@ fun ToolsScreen(
     title = labels.setupToolsTitle,
     blurb = labels.setupToolsBlurb,
     primary = labels.setupNext,
-    primaryEnabled = true,
+    // Every tool answered before the first assessment: the advice depends on it (Grady, 5 Dec 2026).
+    primaryEnabled = ToolKind.entries.filter { it != ToolKind.OTHER }.all { it in tools },
     onPrimary = onNext,
     secondary = labels.setupBack,
     onSecondary = onBack,
@@ -257,7 +258,30 @@ fun ToolsScreen(
             }
         }
     }
+    if (!ToolKind.entries.filter { it != ToolKind.OTHER }.all { it in tools }) {
+        Text(
+            labels.setupToolsAnswerAll,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
+
+/** After setup: are there workers to register? Second only to the tools (Nathan, 5 Dec 2026). */
+@Composable
+fun TeamScreen(
+    labels: FundiLabels,
+    onYes: () -> Unit,
+    onNo: () -> Unit,
+) = SetupScaffold(
+    title = labels.setupTeamTitle,
+    blurb = labels.setupTeamBlurb,
+    primary = labels.setupTeamYes,
+    primaryEnabled = true,
+    onPrimary = onYes,
+    secondary = labels.setupTeamNo,
+    onSecondary = onNo,
+) {}
 
 @Composable
 fun GoalsScreen(

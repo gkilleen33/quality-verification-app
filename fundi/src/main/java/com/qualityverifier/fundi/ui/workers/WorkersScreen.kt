@@ -119,7 +119,7 @@ fun WorkersScreen(backLabel: String, onBack: () -> Unit, onOpen: (Worker) -> Uni
                             if (showArchived) labels.archivedHide else words.showArchived(archived.size),
                             onClick = { showArchived = !showArchived },
                             chevron = false,
-                            titleColor = Parts.Brand,
+                            titleColor = Parts.Ink,
                             divider = true,
                         )
                     }
@@ -134,7 +134,7 @@ fun WorkersScreen(backLabel: String, onBack: () -> Unit, onOpen: (Worker) -> Uni
                             if (showArchived) labels.archivedHide else words.showArchived(archived.size),
                             onClick = { showArchived = !showArchived },
                             chevron = false,
-                            titleColor = Parts.Brand,
+                            titleColor = Parts.Ink,
                             divider = true,
                         )
                     }

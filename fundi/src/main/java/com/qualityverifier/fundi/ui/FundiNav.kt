@@ -1,5 +1,6 @@
 package com.qualityverifier.fundi.ui
 
+import com.qualityverifier.fundi.ui.home.SetupResume
 import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +44,7 @@ import com.qualityverifier.fundi.ui.terms.TermsStep
 import com.qualityverifier.fundi.ui.setup.BenchScreen
 import com.qualityverifier.fundi.ui.setup.GoalsScreen
 import com.qualityverifier.fundi.ui.setup.SetupViewModel
+import com.qualityverifier.fundi.ui.setup.TeamScreen
 import com.qualityverifier.fundi.ui.setup.ToolsScreen
 import com.qualityverifier.fundi.ui.setup.WorkshopScreen
 import com.qualityverifier.fundi.ui.workers.StudiosScreen
@@ -80,6 +82,7 @@ private object Routes {
     const val SETUP_BENCH = "setup/bench"
     const val SETUP_TOOLS = "setup/tools"
     const val SETUP_GOALS = "setup/goals"
+    const val SETUP_TEAM = "setup/team"
     const val HOME = "home"
     const val WORKERS = "workers"
     /** One worker's page (plan v7 §4.6), from a card on "My workers". */
@@ -239,7 +242,7 @@ fun FundiNav() {
                     }
                     // Setup, not home, for an account with no workshop profile: a new
                     // account, or a maker who quit at the terms screen before setup.
-                    TermsStep.SETUP -> navController.navigate(Routes.SETUP_WORKSHOP) {
+                    TermsStep.SETUP -> navController.navigate(Routes.SETUP_WORKSHOP.also { SetupResume.shownThisLaunch = true }) {
                         popUpTo(0) { inclusive = true }
                     }
                     else -> navController.navigate(Routes.HOME) { popUpTo(0) { inclusive = true } }
@@ -347,14 +350,10 @@ fun FundiNav() {
                 // a maker who answers and then skips setup has still answered.
                 assessLocation = container.locationPreference,
                 onNext = { navController.navigate(Routes.SETUP_BENCH) },
-                // Skipping lands on home with no profile at all. The coaching then runs
-                // tool-blind, which is worse advice but not broken advice, and setup can
-                // be finished later.
-                onSkip = {
-                    navController.navigate(Routes.HOME) {
-                        popUpTo(Routes.SETUP_WORKSHOP) { inclusive = true }
-                    }
-                },
+                // Skipping skips the workshop questions only: the tools still come before
+                // the first assessment, because tool availability varies so much and the
+                // advice is built around it (Grady, 5 Dec 2026).
+                onSkip = { navController.navigate(Routes.SETUP_BENCH) },
             )
         }
 
@@ -394,6 +393,21 @@ fun FundiNav() {
             )
         }
 
+        // Workers next, once the tools are saved (Nathan, 5 Dec 2026). Yes opens My workers
+        // over Home, so Back from it lands on Home.
+        composable(Routes.SETUP_TEAM) {
+            TeamScreen(
+                labels = labels,
+                onYes = {
+                    navController.navigate(Routes.HOME) { popUpTo(0) { inclusive = true } }
+                    navController.navigate(Routes.WORKERS)
+                },
+                onNo = {
+                    navController.navigate(Routes.HOME) { popUpTo(0) { inclusive = true } }
+                },
+            )
+        }
+
         composable(Routes.SETUP_GOALS) { entry ->
             val model = sharedSetupViewModel(navController, entry)
             val goals by model.goals.collectAsState()
@@ -403,7 +417,7 @@ fun FundiNav() {
 
             LaunchedEffect(saved) {
                 if (saved) {
-                    navController.navigate(Routes.HOME) {
+                    navController.navigate(Routes.SETUP_TEAM) {
                         popUpTo(Routes.SETUP_WORKSHOP) { inclusive = true }
                     }
                 }
@@ -450,6 +464,11 @@ fun FundiNav() {
                 model = piecesViewModel(navController, entry),
                 onNewPiece = { navController.navigate(Routes.NEW_PIECE) },
                 onOpenPiece = { piece -> navController.navigate(Routes.piece(piece.pieceId)) },
+                onCarryOn = openAssessment,
+                onFinishSetup = {
+                    SetupResume.shownThisLaunch = true
+                    navController.navigate(Routes.SETUP_WORKSHOP) { launchSingleTop = true }
+                },
                 onAllPieces = { navController.navigate(Routes.ALL_PIECES) },
                 onWorkers = { navController.navigate(Routes.WORKERS) },
                 onStudios = { navController.navigate(Routes.STUDIOS) },
