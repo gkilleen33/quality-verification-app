@@ -18,8 +18,8 @@ class ReportsClearedOnDeleteTest {
 
     private val nav = File("src/main/java/com/qualityverifier/fundi/ui/FundiNav.kt").readText()
 
-    /** The effect that runs once the server has deleted the account, up to where it leaves. */
-    private val onDeleted = nav.substringAfter("LaunchedEffect(deletedAccount)").substringBefore("deletedAccount = false")
+    /** What runs once the server has deleted the account, up to where the screens have left. */
+    private val onDeleted = nav.substringAfter("else if (deletedAccount)").substringBefore("deletedAccount = false")
 
     @Test
     fun `row 76 - Fundi Bora's navigation hands the report folder to the clear`() {

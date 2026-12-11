@@ -147,23 +147,22 @@ fun AppNav() {
     // state, not a coroutine started here, so a rotation part-way still ends on Welcome.
     var deletedAccount by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(deletedAccount) {
-        if (deletedAccount) {
+        if (container.takeDeletedAccountAtStart()) {
+            // The last run was killed between the server's answer and the end of that clear.
+            // The container finished it at this start and signed out, but Android restores
+            // the screens it saved, which were the deleted account's. Once, the first time
+            // this is drawn: open on Welcome instead, unless a signed-out screen is already
+            // showing. A saved "deleted" is that same clear, so it is not run a second time.
+            deletedAccount = false
+            val here = navController.currentDestination?.route
+            if (here != Routes.WELCOME && here != Routes.SIGN_IN && here != Routes.REGISTER) leave(false)
+        } else if (deletedAccount) {
             container.clearAfterAccountDeleted()
             leave(false)
             deletedAccount = false
         }
     }
     val accountDeleted = { deletedAccount = true }
-    // The last run was killed between the server's answer and the end of that clear. The
-    // container finished it at this start and signed out, but Android restores the screens
-    // it saved, which were the deleted account's. Once, the first time this is drawn: open
-    // on Welcome instead, unless a signed-out screen is already showing.
-    LaunchedEffect(Unit) {
-        if (container.takeDeletedAccountAtStart()) {
-            val here = navController.currentDestination?.route
-            if (here != Routes.WELCOME && here != Routes.SIGN_IN && here != Routes.REGISTER) leave(false)
-        }
-    }
 
     // A shop's tablet (row 12). Every end of a customer's assessment brings back an empty
     // start screen with nothing behind it, which also closes the owner's controls. The first

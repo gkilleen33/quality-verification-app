@@ -13,7 +13,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -185,6 +187,65 @@ class AssessmentSyncStopTest {
         clear.await()
         // It ran once, after the write had landed, so what it clears includes that write.
         assertEquals(listOf(listOf("assessment")), cleared.toList())
+    }
+
+    @Test
+    fun `row 76 - requests are cancelled again and again while the clear waits for the sync`() = runBlocking {
+        // The sync may pass its last check and start one more request just after the first
+        // cancel. One cancel would leave the clear waiting on that request for as long as
+        // the server took.
+        val inWrite = CountDownLatch(1)
+        val finishWrite = CountDownLatch(1)
+        duringWrite = {
+            inWrite.countDown()
+            finishWrite.await(10, TimeUnit.SECONDS)
+        }
+        answerList.countDown()
+        val sync = sync()
+        val thirdCancel = CountDownLatch(3)
+
+        val running = async(Dispatchers.IO) { runCatching { sync.run() } }
+        assertTrue(inWrite.await(10, TimeUnit.SECONDS))
+        val clear = async(Dispatchers.IO) { sync.stoppedWhile(whileWaiting = { thirdCancel.countDown() }) { } }
+
+        assertTrue("cancelled once and never again", thirdCancel.await(10, TimeUnit.SECONDS))
+        finishWrite.countDown()
+        running.await()
+        clear.await()
+    }
+
+    @Test
+    fun `row 76 - a clear given up while it waits leaves the sync able to run`() = runBlocking {
+        // The stop is asked for, and its caller is cancelled before the sync lets it in. The
+        // flag must come down with it, or no sync would ever run again in this process.
+        val inWrite = CountDownLatch(1)
+        val finishWrite = CountDownLatch(1)
+        duringWrite = {
+            inWrite.countDown()
+            finishWrite.await(10, TimeUnit.SECONDS)
+        }
+        answerList.countDown()
+        val sync = sync()
+        var cleared = false
+
+        val running = async(Dispatchers.IO) { runCatching { sync.run() } }
+        assertTrue(inWrite.await(10, TimeUnit.SECONDS))
+        val asked = CountDownLatch(1)
+        val clear = launch(Dispatchers.IO) {
+            sync.stoppedWhile(whileWaiting = { asked.countDown() }) { cleared = true }
+        }
+        assertTrue(asked.await(10, TimeUnit.SECONDS))
+        clear.cancelAndJoin()
+
+        finishWrite.countDown()
+        running.await()
+        assertFalse("the clear ran after it was given up", cleared)
+
+        // The next sync is an ordinary one.
+        duringWrite = {}
+        written.clear()
+        assertEquals(1, sync.run().fetched)
+        assertEquals(listOf("assessment"), written.toList())
     }
 
     @Test

@@ -220,24 +220,23 @@ fun FundiNav() {
     val appContext = LocalContext.current.applicationContext
     var deletedAccount by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(deletedAccount) {
-        if (deletedAccount) {
+        if (container.takeDeletedAccountAtStart()) {
+            // The last run was killed between the server's answer and the end of that clear.
+            // The container finished it at this start and signed out, but Android restores
+            // the screens it saved, which were the deleted maker's. Once, the first time this
+            // is drawn: open on sign-in instead, unless a signed-out screen is already
+            // showing. A saved "deleted" is that same clear, so it is not run a second time.
+            deletedAccount = false
+            val here = navController.currentDestination?.route
+            val signedOut = setOf(Routes.WELCOME, Routes.SIGN_IN, Routes.REGISTER_PHONE, Routes.REGISTER_PASSWORD)
+            if (here !in signedOut) leave(false)
+        } else if (deletedAccount) {
             container.clearAfterAccountDeleted(alsoClear = { ReportFiles.clear(appContext) })
             leave(false)
             deletedAccount = false
         }
     }
     val accountDeleted = { deletedAccount = true }
-    // The last run was killed between the server's answer and the end of that clear. The
-    // container finished it at this start and signed out, but Android restores the screens
-    // it saved, which were the deleted maker's. Once, the first time this is drawn: open on
-    // sign-in instead, unless a signed-out screen is already showing.
-    LaunchedEffect(Unit) {
-        if (container.takeDeletedAccountAtStart()) {
-            val here = navController.currentDestination?.route
-            val signedOut = setOf(Routes.WELCOME, Routes.SIGN_IN, Routes.REGISTER_PHONE, Routes.REGISTER_PASSWORD)
-            if (here !in signedOut) leave(false)
-        }
-    }
 
     // Any request the server refuses with 403 terms_required opens the terms screen on top
     // of the screen that made it, where the turn waits for Retry. Single top, so several

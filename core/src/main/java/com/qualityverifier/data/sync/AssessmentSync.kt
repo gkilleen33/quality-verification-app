@@ -105,8 +105,10 @@ class AssessmentSync(
      *
      * The lock is what guarantees it: [block] starts only once the running sync has left,
      * and a sync that asks meanwhile waits. The flag is what makes the wait short: the
-     * running sync stops at its next step, before it writes anything more, and one waiting
-     * for the lock stops as soon as it gets it.
+     * running sync stops at its next step, before it writes anything more, and one queued
+     * ahead of [block] stops as soon as it gets the lock. One queued behind [block] may
+     * find the flag already down and run; the caller has removed the tokens by then, so it
+     * asks the server for nothing.
      *
      * @param whileWaiting run once the flag is up, and again every [STOP_POLL_MILLIS] until
      *   the lock is free. The container cancels the requests in flight here, so the running
