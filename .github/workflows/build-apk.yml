@@ -166,7 +166,8 @@ jobs:
             echo "::error::the :tracker module did not assemble."
             exit 1
           fi
-          tracker_name="pesalog-${tracker_version}-${short}.apk"
+          # ExpenseLog from v0.7.2 (row 82); nothing reads the file's name but this step's output.
+          tracker_name="expenselog-${tracker_version}-${short}.apk"
           cp "$tracker_built" "$tracker_name"
 
           # The Play bundles, named to match their APKs so the pair is recognisable. In their

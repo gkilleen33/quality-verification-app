@@ -17,9 +17,11 @@ import com.qualityverifier.server.TermsWorld.Companion.signedInAs
 import com.qualityverifier.server.db.UserRow
 import com.qualityverifier.server.mpesa.CounterpartyCoder
 import com.qualityverifier.server.routes.TrackerTransactionDto
+import com.qualityverifier.server.terms.Agreement
 import com.qualityverifier.server.terms.ConsentAction
 import com.qualityverifier.server.terms.ConsentKind
 import com.qualityverifier.server.terms.TermsGate
+import com.qualityverifier.server.terms.TermsLanguage
 import com.qualityverifier.server.terms.TermsTexts
 import com.qualityverifier.server.tracker.TrackerAnnotation
 import com.qualityverifier.server.tracker.TrackerAnnotationOutcome
@@ -77,7 +79,9 @@ class FakeTrackerStore : TrackerStore {
     var failNextInsert: Exception? = null
 
     private suspend fun sendingAgreed(userId: String): Boolean =
-        consents?.current(userId)?.get(ConsentKind.TRACKER_SEND)?.action == ConsentAction.AGREED
+        consents?.current(userId)?.get(ConsentKind.TRACKER_SEND)?.let {
+            it.action == ConsentAction.AGREED && it.version in TrackerConsentText.SEND_VERSIONS_IN_FORCE
+        } == true
 
     override suspend fun insertTransactions(userId: String, rows: List<TrackerTransactionRow>): Int {
         failNextInsert?.let { failNextInsert = null; throw it }
@@ -999,8 +1003,12 @@ class TrackerRouteTest {
         }
 
         assertEquals(listOf(old, old), world.consents.rows.takeLast(2).map { it.agreement?.version })
-        assertEquals(HttpStatusCode.OK, client.upload(world, transaction()).status)
-        assertEquals(1, store.transactions.size)
+        // Recorded, but its sending question said "academic research only", so from row 86 it
+        // lets nothing be sent until the person agrees to the current wording.
+        val refused = client.upload(world, transaction())
+        assertEquals(HttpStatusCode.Forbidden, refused.status)
+        assertTrue(refused.bodyAsText().contains("tracker_send_required"))
+        assertTrue(store.transactions.isEmpty())
     }
 
     @Test
@@ -1017,6 +1025,168 @@ class TrackerRouteTest {
             HttpStatusCode.Conflict,
             client.agreeToVersion(world, "tracker_send", TrackerConsentText.VERSION_2026_11, newHash).status,
         )
+    }
+
+    // ------------------------------------------------------------ row 82: the questions of 2026-12-11
+
+    @Test
+    fun `row 82 - a phone still on PesaLog 0_2_0 can record an agreement to the 2026-11-24 questions`() = testApplication {
+        val world = TermsWorld()
+        val client = world.mountTracker(this)
+        assertEquals(HttpStatusCode.NoContent, client.agreeToTrackerTerms(world).status)
+        val old = TrackerConsentText.VERSION_2026_11_24
+
+        // What 0.2.0 sends: the 2026-11-24 label and the hash of the words it shows.
+        listOf("tracker_read", "tracker_send").forEach { kind ->
+            val sha = TrackerConsentText.published.getValue(Triple(kind, old, "en"))
+            assertEquals(kind, HttpStatusCode.NoContent, client.agreeToVersion(world, kind, old, sha).status)
+        }
+        assertEquals(listOf(old, old), world.consents.rows.takeLast(2).map { it.agreement?.version })
+
+        // The renamed wording is its own version: its hash under the old label is no text any phone showed.
+        val renamed = TrackerConsentText.sha256Of(TrackerConsentText.SEND)
+        assertEquals(HttpStatusCode.Conflict, client.agreeToVersion(world, "tracker_send", old, renamed).status)
+    }
+
+    // ------------------------------------------------------------ row 84: the terms of 2026-12-11
+
+    @Test
+    fun `row 84 - an account that agreed to the 2026-11-24 terms is asked to accept them again`() = testApplication {
+        val world = TermsWorld()
+        val client = world.mountTracker(this)
+        suspend fun status() = Json.parseToJsonElement(client.status(world).bodyAsText()).jsonObject
+        // Where a PesaLog 0.2.0 account stands at the deploy: both boxes agreed at 2026-11-24, and
+        // both questions agreed at the questions' current label.
+        fun agreement(version: String, sha: String) = Agreement(Audience.FUNDI, version, TermsLanguage.ENGLISH, sha, 2)
+        val oldTerms = agreement("2026-11-24", "bd63f32ccfefc3abdd9dcb65172d32ec95d08142d21af2f3d61519fe7e64ef44")
+        world.consents.rows += FakeConsentStore.Row(world.fundi.id, ConsentKind.TRACKER_TERMS, ConsentAction.AGREED, oldTerms)
+        world.consents.rows += FakeConsentStore.Row(world.fundi.id, ConsentKind.TRACKER_TRANSFER, ConsentAction.AGREED, oldTerms)
+        listOf(ConsentKind.TRACKER_READ, ConsentKind.TRACKER_SEND).forEach { kind ->
+            val sha = TrackerConsentText.published.getValue(Triple(kind.id, TrackerConsentText.VERSION, "en"))
+            world.consents.rows += FakeConsentStore.Row(
+                world.fundi.id, kind, ConsentAction.AGREED, agreement(TrackerConsentText.VERSION, sha),
+            )
+        }
+        assertTrue("2026-11-24 is still the version required", TrackerConsentText.TERMS_VERSION != "2026-11-24")
+
+        // The terms screen again, at the new version, and nothing accepted meanwhile.
+        val before = status()
+        assertTrue(before["terms_required"]!!.jsonPrimitive.boolean)
+        assertEquals(TrackerConsentText.TERMS_VERSION, before["terms"]!!.jsonObject["version"]!!.jsonPrimitive.content)
+        val refused = client.upload(world, transaction())
+        assertEquals(HttpStatusCode.Forbidden, refused.status)
+        assertTrue(refused.bodyAsText().contains("tracker_terms_required"))
+        assertTrue(store.transactions.isEmpty())
+
+        // Accepted again: the upload goes through.
+        assertEquals(HttpStatusCode.NoContent, client.agreeToTrackerTerms(world).status)
+        assertFalse(status()["terms_required"]!!.jsonPrimitive.boolean)
+        assertEquals(HttpStatusCode.OK, client.upload(world, transaction()).status)
+        assertEquals(1, store.transactions.size)
+    }
+
+    // ------------------------------------------------------------ row 86: the sending question again
+
+    /** Terms at the current version, and both questions as a PesaLog 0.2.0 phone records them. */
+    private suspend fun HttpClient.agreeAsPesaLog020(world: TermsWorld) {
+        assertEquals(HttpStatusCode.NoContent, agreeToTrackerTerms(world).status)
+        val old = TrackerConsentText.VERSION_2026_11_24
+        listOf("tracker_read", "tracker_send").forEach { kind ->
+            val sha = TrackerConsentText.published.getValue(Triple(kind, old, "en"))
+            assertEquals(kind, HttpStatusCode.NoContent, agreeToVersion(world, kind, old, sha).status)
+        }
+    }
+
+    @Test
+    fun `row 86 - an agreement to the 2026-11-24 sending question no longer lets a phone send`() = testApplication {
+        val world = TermsWorld()
+        val client = world.mountTracker(this)
+        client.agreeAsPesaLog020(world)
+
+        // Refused with today's code, so PesaLog 0.2.0 turns sending off as it always has.
+        val upload = client.upload(world, transaction())
+        assertEquals(HttpStatusCode.Forbidden, upload.status)
+        assertTrue(upload.bodyAsText().contains("tracker_send_required"))
+        val unread = client.put("/v1/tracker/unread") {
+            signedInAs(world.fundi)
+            appVersion(1)
+            contentType(ContentType.Application.Json)
+            setBody("""{"days":[{"network":"mpesa","day":"2026-11-12","unread":1,"parser_version":2}]}""")
+        }
+        assertEquals(HttpStatusCode.Forbidden, unread.status)
+        assertTrue(store.transactions.isEmpty())
+        assertTrue(store.unread.isEmpty())
+
+        // Neither older wording is in force; the store reads the same set under its lock.
+        assertFalse(TrackerConsentText.VERSION_2026_11_24 in TrackerConsentText.SEND_VERSIONS_IN_FORCE)
+        assertFalse(TrackerConsentText.VERSION_2026_11 in TrackerConsentText.SEND_VERSIONS_IN_FORCE)
+    }
+
+    @Test
+    fun `row 86 - the status asks the phone to ask the sending question again`() = testApplication {
+        val world = TermsWorld()
+        val client = world.mountTracker(this)
+        suspend fun status() = Json.parseToJsonElement(client.status(world).bodyAsText()).jsonObject
+
+        // Never agreed to send: nothing to ask again.
+        assertEquals(HttpStatusCode.NoContent, client.agreeToTrackerTerms(world).status)
+        assertFalse(status()["send_asked_again"]!!.jsonPrimitive.boolean)
+
+        client.agreeAsPesaLog020(world)
+        val asked = status()
+        assertTrue(asked["send_asked_again"]!!.jsonPrimitive.boolean)
+        // So a phone signing in does not turn sending on from it; reading stands.
+        assertFalse(asked["send_agreed"]!!.jsonPrimitive.boolean)
+        assertTrue(asked["read_agreed"]!!.jsonPrimitive.boolean)
+
+        // Withdrawn: there is no agreement left to ask about.
+        assertEquals(HttpStatusCode.NoContent, client.withdraw(world, "tracker_send").status)
+        val withdrawn = status()
+        assertFalse(withdrawn["send_asked_again"]!!.jsonPrimitive.boolean)
+        assertFalse(withdrawn["send_agreed"]!!.jsonPrimitive.boolean)
+    }
+
+    @Test
+    fun `row 86 - a new agreement lets the phone send again`() = testApplication {
+        val world = TermsWorld()
+        val client = world.mountTracker(this)
+        suspend fun status() = Json.parseToJsonElement(client.status(world).bodyAsText()).jsonObject
+        client.agreeAsPesaLog020(world)
+        assertEquals(HttpStatusCode.Forbidden, client.upload(world, transaction()).status)
+
+        // The yes ExpenseLog 0.3.0 records: the current label and the hash of the current words.
+        assertEquals(HttpStatusCode.NoContent, client.agreeTo(world, "tracker_send").status)
+        assertEquals(TrackerConsentText.VERSION, world.consents.rows.last().agreement?.version)
+
+        val after = status()
+        assertTrue(after["send_agreed"]!!.jsonPrimitive.boolean)
+        assertFalse(after["send_asked_again"]!!.jsonPrimitive.boolean)
+        assertEquals(HttpStatusCode.OK, client.upload(world, transaction()).status)
+        assertEquals(1, store.transactions.size)
+    }
+
+    @Test
+    fun `row 86 - Fundi Bora's M-Pesa agreements are unchanged`() = testApplication {
+        val world = TermsWorld()
+        val client = world.mountTracker(this)
+        client.agreeAsPesaLog020(world)
+        // Fundi Bora's M-Pesa questions at their only version, which shares the label 2026-11
+        // with ExpenseLog's oldest; the in-force rule is ExpenseLog's alone.
+        assertEquals(HttpStatusCode.NoContent, client.agreeTo(world, "mpesa_read").status)
+        assertEquals(HttpStatusCode.NoContent, client.agreeTo(world, "mpesa_send").status)
+        assertEquals("2026-11", world.consents.rows.last().agreement?.version)
+        assertTrue(world.gate.agreed(world.fundi.id, ConsentKind.MPESA_SEND))
+
+        val mpesa = client.post("/v1/fundi/mpesa/transactions") {
+            signedInAs(world.fundi)
+            appVersion(6)
+            contentType(ContentType.Application.Json)
+            setBody("""{"transactions":[${transaction().replace(""""network":"mpesa",""", "")}]}""")
+        }
+        assertEquals(HttpStatusCode.OK, mpesa.status)
+        assertEquals(1, mpesaStore.transactions.size)
+        // While ExpenseLog's own upload is refused.
+        assertEquals(HttpStatusCode.Forbidden, client.upload(world, transaction()).status)
     }
 
     @Test

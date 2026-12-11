@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.qualityverifier.data.session.SessionRepository
 import com.qualityverifier.data.sync.AssessmentSync
+import com.qualityverifier.data.sync.FirstDownload
 import com.qualityverifier.data.sync.SyncStatus
 import com.qualityverifier.data.sync.SyncStep
 import com.qualityverifier.di.AppContainer
@@ -36,6 +37,16 @@ class HomeViewModel(
      */
     val offline: StateFlow<Boolean> = combine(sync.status, syncing) { status, running -> HomeOffline.shows(status, running) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /**
+     * "Getting your reports. More may appear." (v0.7.2, row 81): from a sign-in until its
+     * first download has finished, and not while the red box says the server cannot be
+     * reached. Never on an ordinary sync, and never on a shop's tablet, which downloads none.
+     */
+    val gettingReports: StateFlow<Boolean> =
+        combine(sync.firstDownloadPending, sync.status, syncing) { pending, status, running ->
+            !shopMode && FirstDownload.shows(pending, status, running)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     init {
         // Home is the start destination, so this is the one place guaranteed to run

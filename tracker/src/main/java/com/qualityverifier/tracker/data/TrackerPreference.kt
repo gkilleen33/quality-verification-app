@@ -115,6 +115,19 @@ class TrackerPreference internal constructor(private val prefs: SharedPreference
         prefs.edit().putBoolean(KEY_TERMS_AGREED, !required).apply()
     }
 
+    /**
+     * The sending question's version this phone last asked again and had "Not now" to (row 86),
+     * or null. A "Not now" leaves the server's older agreement in place, so without this the
+     * question would come back at every opening; with it, it comes back only for a later
+     * wording, and Settings turns sending on as before.
+     */
+    val sendingAskedAgainFor: String?
+        get() = prefs.getString(KEY_SEND_ASKED_AGAIN, null)
+
+    fun sendingAskedAgain(version: String) {
+        prefs.edit().putString(KEY_SEND_ASKED_AGAIN, version).apply()
+    }
+
     fun listenerConnected(at: Long) {
         prefs.edit().putLong(KEY_CONNECTED_AT, at).apply()
         _listener.value = readListener()
@@ -143,6 +156,7 @@ class TrackerPreference internal constructor(private val prefs: SharedPreference
             .remove(KEY_PENDING)
             .remove(KEY_LAST_MESSAGE_AT)
             .remove(KEY_TERMS_AGREED)
+            .remove(KEY_SEND_ASKED_AGAIN)
             .commit()
         publish()
         _listener.value = readListener()
@@ -175,5 +189,6 @@ class TrackerPreference internal constructor(private val prefs: SharedPreference
         private const val KEY_DISCONNECTED_AT = "listener_disconnected_at"
         private const val KEY_LAST_MESSAGE_AT = "last_message_at"
         private const val KEY_TERMS_AGREED = "terms_agreed"
+        private const val KEY_SEND_ASKED_AGAIN = "send_asked_again_for"
     }
 }

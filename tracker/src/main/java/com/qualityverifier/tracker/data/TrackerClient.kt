@@ -44,8 +44,12 @@ sealed interface ConsentOutcome {
     data object Failed : ConsentOutcome
 }
 
-/** Where the account stands with PesaLog's two questions, from `/v1/tracker/status`. */
-data class QuestionAnswers(val readAgreed: Boolean, val sendAgreed: Boolean)
+/**
+ * Where the account stands with PesaLog's two questions, from `/v1/tracker/status`.
+ * [sendAgreed] counts only an agreement to a wording still in force; [sendAskedAgain] is true
+ * when the newest is an agreement to an older one, which said "academic research only" (row 86).
+ */
+data class QuestionAnswers(val readAgreed: Boolean, val sendAgreed: Boolean, val sendAskedAgain: Boolean = false)
 
 sealed interface DeleteOutcome {
     data class Deleted(val transactions: Int, val unreadDays: Int, val sendingWithdrawn: Boolean) : DeleteOutcome
@@ -195,7 +199,7 @@ class TrackerClient(
     }
 
     override suspend fun answers(): QuestionAnswers? = status(http, baseUrl, json)?.let {
-        QuestionAnswers(readAgreed = it.readAgreed, sendAgreed = it.sendAgreed)
+        QuestionAnswers(readAgreed = it.readAgreed, sendAgreed = it.sendAgreed, sendAskedAgain = it.sendAskedAgain)
     }
 
     override suspend fun deleteRecords(): DeleteOutcome = withContext(io) {
@@ -418,6 +422,8 @@ private data class StatusBody(
     @SerialName("transfer_agreed") val transferAgreed: Boolean = false,
     @SerialName("read_agreed") val readAgreed: Boolean = false,
     @SerialName("send_agreed") val sendAgreed: Boolean = false,
+    // False from a server older than v0.7.2, which never asks again.
+    @SerialName("send_asked_again") val sendAskedAgain: Boolean = false,
 )
 
 @Serializable

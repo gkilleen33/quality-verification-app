@@ -6,6 +6,7 @@ import com.qualityverifier.domain.MpesaCategory
 import com.qualityverifier.domain.MpesaDirection
 import com.qualityverifier.domain.MpesaType
 import com.qualityverifier.server.mpesa.CounterpartyCode
+import com.qualityverifier.text.TrackerConsentText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
@@ -71,7 +72,8 @@ data class TrackerDeletion(val transactions: Int, val unreadDays: Int, val sendi
  *
  * **Deletion and uploads never interleave.** Each write below takes a transaction-scoped
  * advisory lock on the account first, and each upload checks, under that lock, that the
- * account's newest `tracker_send` row is still an agreement. A deletion withdraws that
+ * account's newest `tracker_send` row is still an agreement, to a wording still in force
+ * (row 86). A deletion withdraws that
  * agreement under the same lock. So an upload the route let through a moment before the
  * deletion either lands before it, and is deleted, or finds sending withdrawn, and stores
  * nothing; it never lands after the deletion and survives it.
@@ -80,7 +82,8 @@ interface TrackerStore {
     /**
      * Inserts each transaction the account does not hold yet, by network and code. One
      * already held is left as it is, annotations included. Stores nothing once the newest
-     * `tracker_send` row is not an agreement. Returns how many rows were new.
+     * `tracker_send` row is not an agreement to a wording still in force. Returns how many rows
+     * were new.
      */
     suspend fun insertTransactions(userId: String, rows: List<TrackerTransactionRow>): Int
 
@@ -276,13 +279,20 @@ private fun Connection.lockAccount(userId: String) {
     }
 }
 
-/** Whether the account's newest `tracker_send` row is an agreement, read under [lockAccount]. */
+/**
+ * Whether the account's newest `tracker_send` row is an agreement to a wording still in force
+ * (TrackerConsentText.SEND_VERSIONS_IN_FORCE, row 86), read under [lockAccount]: the rule the
+ * route applies (TermsGate.trackerSendingInForce), read again here so the two cannot differ.
+ */
 private fun Connection.sendingAgreed(userId: String): Boolean =
     prepareStatement(
-        "select action from consents where user_id = ?::uuid and kind = 'tracker_send' order by id desc limit 1"
+        "select action, version from consents where user_id = ?::uuid and kind = 'tracker_send' order by id desc limit 1"
     ).use { statement ->
         statement.setString(1, userId)
-        statement.executeQuery().use { rows -> rows.next() && rows.getString(1) == "agreed" }
+        statement.executeQuery().use { rows ->
+            rows.next() && rows.getString(1) == "agreed" &&
+                rows.getString(2) in TrackerConsentText.SEND_VERSIONS_IN_FORCE
+        }
     }
 
 private fun PreparedStatement.setNullableDecimal(index: Int, value: BigDecimal?) {

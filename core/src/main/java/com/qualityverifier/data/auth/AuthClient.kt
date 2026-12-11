@@ -84,6 +84,13 @@ class AuthClient(
      * account's push at sign-out to finish reading the rows the clear would delete.
      */
     private val beforeSaving: suspend (userId: String) -> Unit = {},
+    /**
+     * Called once an account has entered and its tokens are saved, with how it entered: true
+     * for a sign-in, false for a registration (v0.7.2, row 81). A sign-in has assessments to
+     * fetch and a registration has none, and Home's "Getting your pieces" line depends on
+     * which it was. Runs on [io]; never allowed to fail the sign-in it follows.
+     */
+    private val afterEntering: (bySignIn: Boolean) -> Unit = {},
 ) {
 
     /**
@@ -134,11 +141,13 @@ class AuthClient(
                 userAgent = deviceName,
             )
         ),
+        bySignIn = false,
     )
 
     suspend fun signIn(phone: String, password: String): AuthResult = post(
         path = "v1/auth/sign-in",
         body = json.encodeToString(SignInBody(phone.trim(), password, deviceName)),
+        bySignIn = true,
     )
 
     /**
@@ -183,7 +192,7 @@ class AuthClient(
         }
     }
 
-    private suspend fun post(path: String, body: String): AuthResult = withContext(io) {
+    private suspend fun post(path: String, body: String, bySignIn: Boolean): AuthResult = withContext(io) {
         val request = Request.Builder()
             .url(baseUrl + path)
             .post(body.toRequestBody(JSON))
@@ -212,6 +221,11 @@ class AuthClient(
                         refreshToken = decoded.refreshToken,
                         userId = decoded.userId,
                     )
+                    // A sign-in has assessments to fetch, a registration none (row 81). Stored
+                    // straight after the tokens, before the profile is read over the network:
+                    // an app killed in between must not open signed in with no word that its
+                    // pieces are still to come. Set either way, so no earlier account's is left.
+                    store.setFirstDownloadPending(bySignIn)
                     // From the sign-in answer itself (row 12), so a shop's tablet behaves as
                     // one from its first screen even if the profile read below fails.
                     store.setShopMode(decoded.shopMode)
@@ -231,7 +245,10 @@ class AuthClient(
                         store.setShopMode(profile.shopMode)
                         profile.phone?.let(store::setOwnPhone)
                     }
-                    // Never allowed to fail the sign-in it follows.
+                    // Never allowed to fail the sign-in it follows. Before onSignedIn, so the
+                    // first screen already knows whether a first download is to come.
+                    runCatching { afterEntering(bySignIn) }
+                        .onFailure { Log.w(TAG, "Post-sign-in hook failed", it) }
                     runCatching { onSignedIn() }
                         .onFailure { Log.w(TAG, "Post-sign-in hook failed", it) }
                     AuthResult.Success

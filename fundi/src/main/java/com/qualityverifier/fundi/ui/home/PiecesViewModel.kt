@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.qualityverifier.data.session.SessionRepository
 import com.qualityverifier.data.sync.AssessmentSync
+import com.qualityverifier.data.sync.FirstDownload
 import com.qualityverifier.data.sync.PieceApi
 import com.qualityverifier.data.sync.RemoteSentReport
 import com.qualityverifier.domain.PieceStage
@@ -15,13 +16,11 @@ import com.qualityverifier.data.workers.StudioRepository
 import com.qualityverifier.data.workers.WorkerRepository
 import com.qualityverifier.di.AppContainer
 import com.qualityverifier.domain.ChatMessage
-import com.qualityverifier.domain.FundiIntake
 import com.qualityverifier.domain.SessionSummary
 import com.qualityverifier.domain.Studio
 import com.qualityverifier.domain.Worker
 import com.qualityverifier.domain.WorkerDetails
 import com.qualityverifier.domain.WorkerSlot
-import com.qualityverifier.fundi.ui.workers.WorkerPages
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.Flow
@@ -29,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -68,26 +68,19 @@ class PiecesViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Each assessment read so far, by id and version; see [pieces]. */
-    private val read = java.util.concurrent.ConcurrentHashMap<Pair<String, Long>, PieceAssessment>()
+    private val reader = PieceAssessmentReader(messagesOf, intakeCodeOf)
 
     /**
-     * One row per piece, newest first, with what each assessment found: the findings in prompt
-     * E's improvement list, or the problems an older reply lists, read by the same rules as a
-     * worker's page ([WorkerPages.problemsIn]). Null until the first read, so Home does not
-     * offer "Assess your first piece" to a maker whose pieces are still loading.
+     * One row per piece, newest first, with what each assessment found: the rows of its
+     * improvement list, or the problems of an older reply the list does not draw
+     * ([ImprovementCount], row 79). Null until the first read, so Home does not offer "Assess
+     * your first piece" to a maker whose pieces are still loading.
      */
     val pieces: StateFlow<List<PieceSummary>?> =
         summaries.map { list ->
-            PieceLines.piecesOf(list) { summary ->
-                // Each assessment's replies are read and parsed once per version of it: a sync
-                // or a rename re-emits every summary, and most have not changed.
-                val key = summary.id to summary.updatedAt
-                read[key] ?: PieceAssessment(
-                    summary = summary,
-                    improvements = WorkerPages.problemsIn(messagesOf(summary.id))?.size,
-                    purpose = intakeCodeOf(summary.id)?.let(FundiIntake::decode)?.second,
-                ).also { read[key] = it }
-            }.map { piece ->
+            // Each assessment's replies are read and parsed once per version of it: a sync
+            // or a rename re-emits every summary, and most have not changed.
+            PieceLines.piecesOf(list) { summary -> reader.read(summary) }.map { piece ->
                 // The summary itself is always the newest: a rename or a stage changes it
                 // without touching the assessment's replies.
                 piece.copy(assessments = piece.assessments.map { a -> a.copy(summary = list.first { it.id == a.summary.id }) })
@@ -107,6 +100,20 @@ class PiecesViewModel(
 
     private val _syncing = MutableStateFlow(false)
     val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
+
+    /**
+     * Whether Home says "Getting your pieces. More may appear." above the list (v0.7.2, row
+     * 81): from a sign-in until its first download has finished, and not while the red box
+     * says the server cannot be reached. Never on an ordinary sync.
+     */
+    val gettingPieces: StateFlow<Boolean> =
+        if (sync == null) {
+            MutableStateFlow(false)
+        } else {
+            combine(sync.firstDownloadPending, sync.status, _syncing) { pending, status, running ->
+                FirstDownload.shows(pending, status, running)
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+        }
 
     init {
         refresh()

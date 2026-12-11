@@ -31,6 +31,8 @@ data class KaguaScreenLabels(
     val offlineTitle: String,
     val offlineLine: String,
     val tryAgain: String,
+    /** On Home and above My reports from a sign-in until its first download has finished (v0.7.2, row 81). */
+    val gettingReports: String,
     // ---- My reports
     val reportsTitle: String,
     val reportsLine: String,
@@ -75,6 +77,8 @@ data class KaguaScreenLabels(
     val off: String,
     val signOut: String,
     val deleteAccount: String,
+    /** The link to the published privacy policy (v0.7.2, row 77): here and on the sign-up screen. */
+    val privacyPolicy: String,
     val close: String,
     private val versionFormat: String,
 ) {
@@ -112,6 +116,7 @@ data class KaguaScreenLabels(
             offlineTitle = "Kagua can't reach the server",
             offlineLine = "You can't check a new piece until you're online. Your reports on this phone still open.",
             tryAgain = "Try again",
+            gettingReports = "Getting your reports. More may appear.",
             reportsTitle = "My reports",
             reportsLine = "Your furniture, newest first.",
             reportsEmpty = "Each piece you check appears here, newest first.",
@@ -151,6 +156,7 @@ data class KaguaScreenLabels(
             off = "Off",
             signOut = "Sign out",
             deleteAccount = "Delete my account",
+            privacyPolicy = "Privacy policy",
             close = "Close the menu",
             versionFormat = "Version {version}",
         )
@@ -175,6 +181,8 @@ data class KaguaScreenLabels(
             offlineTitle = "Kagua haiwezi kufikia seva",
             offlineLine = "Huwezi kukagua kipande kipya hadi uwe mtandaoni. Ripoti zilizo kwenye simu hii bado zinafunguka.",
             tryAgain = "Jaribu tena",
+            // Written for v0.7.2 (row 81); not yet reviewed by a Kiswahili speaker either.
+            gettingReports = "Tunapata ripoti zako. Nyingine zinaweza kuonekana.",
             reportsTitle = "Ripoti zangu",
             reportsLine = "Samani zako, za karibuni kwanza.",
             reportsEmpty = "Kila kipande unachokagua kinaonekana hapa, cha karibuni kwanza.",
@@ -214,6 +222,8 @@ data class KaguaScreenLabels(
             off = "Imezimwa",
             signOut = "Toka",
             deleteAccount = "Futa akaunti yangu",
+            // Written for v0.7.2 (row 77); not yet reviewed by a Kiswahili speaker either.
+            privacyPolicy = "Sera ya faragha",
             close = "Funga menyu",
             versionFormat = "Toleo {version}",
         )

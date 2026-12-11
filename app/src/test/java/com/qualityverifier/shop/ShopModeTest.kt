@@ -2,7 +2,10 @@ package com.qualityverifier.shop
 
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import com.qualityverifier.data.auth.DeletedAccountClear
 import com.qualityverifier.data.auth.EncryptedPrefsTokenStore
+import com.qualityverifier.data.auth.LocalAccountGuard
+import com.qualityverifier.data.auth.LocalAccountOwner
 import com.qualityverifier.data.auth.RefreshOutcome
 import com.qualityverifier.data.auth.TokenProvider
 import com.qualityverifier.data.auth.TokenStore
@@ -192,6 +195,94 @@ class ShopModeTest {
         assertFalse(flag.isShopTablet)
     }
 
+    // ---------------------------------------------------------------- a deleted shop account
+
+    @Test
+    fun `row 76 - deleting the shop's account leaves the tablet's flag, queue and wipe as they were`() = runTest {
+        // The owner deletes the shop's account from the settings behind the password. The
+        // phone's copy goes, as on any phone (row 76). The tablet's own state is not part of
+        // that copy: it is still a shop's tablet until another account signs in, the ends it
+        // has not sent are still queued, and its own wipe still works.
+        val flag = ShopTabletFlag(MemoryPrefs())
+        val real = EncryptedPrefsTokenStore(ContextWrapper(null), flag)
+        val tokens = HeldTokens(real)
+        tokens.setShopMode(true)
+        val provider = TokenProvider(store = tokens, refresher = { RefreshOutcome.Rejected }, now = { 1_000L })
+
+        val rows = mutableSetOf(SESSION)
+        val images = ImageFileStore(ContextWrapper(null), filesDir = { folder.root })
+        val photos = (1..3).map { n -> images.newImageFile(SESSION).apply { writeBytes(ByteArray(16) { n.toByte() }) } }
+        val queue = MemoryQueue().apply { add(PendingTabletEnd(EARLIER_SESSION, TabletEnd.IDLE, 500L)) }
+        val wipe = ShopTabletWipe(
+            localSessionIds = { rows.toSet() },
+            clearLocal = {
+                rows.clear()
+                images.deleteAll()
+            },
+            pending = queue,
+            api = object : TabletEndApi {
+                override suspend fun reportTabletEnd(sessionId: String, end: TabletEnd) = provider.accessToken() != null
+            },
+            now = { 1_000L },
+        )
+        // As AppContainer builds it: the clear a different account signing in runs.
+        val owner = object : LocalAccountOwner {
+            var recorded: String? = "shop"
+            var owed = false
+            override fun userId() = recorded
+            override fun record(userId: String) {
+                recorded = userId
+            }
+            override fun clearOwed() = owed
+            override fun oweClear() {
+                owed = true
+            }
+            override fun forget() {
+                recorded = null
+                owed = false
+            }
+        }
+        val deleted = DeletedAccountClear(
+            guard = LocalAccountGuard(owner) {
+                rows.clear()
+                images.deleteAll()
+            },
+            deleteAccount = { true },
+            whileSyncStopped = { block -> block() },
+            removeTokens = { provider.signOut() },
+            scope = this,
+        )
+
+        assertTrue(deleted.deleteOnServer())
+        deleted.clearPhone()
+
+        assertTrue("the assessment row is gone", rows.isEmpty())
+        assertTrue("a photo is left", photos.none { it.exists() })
+        assertFalse("the tokens are gone", tokens.isSignedIn())
+        assertTrue("still a shop's tablet", flag.isShopTablet)
+        assertTrue(real.isShopMode())
+        assertEquals(
+            "the queue of ends is as it was",
+            listOf(PendingTabletEnd(EARLIER_SESSION, TabletEnd.IDLE, 500L)),
+            queue.items.toList(),
+        )
+
+        // And the tablet's own wipe is untouched: the next end still clears and queues.
+        rows += SESSION
+        val shop = ShopMode(
+            isShopTablet = { flag.isShopTablet },
+            tablet = wipe,
+            clearPhotoCache = {},
+            scope = this,
+            clock = { 0L },
+        )
+        assertTrue(shop.active)
+        shop.end(TabletEnd.DONE)
+        advanceUntilIdle()
+        assertTrue(rows.isEmpty())
+        assertEquals(setOf(EARLIER_SESSION, SESSION), queue.items.map { it.sessionId }.toSet())
+    }
+
     // ---------------------------------------------------------------- screens Android restores
 
     @Test
@@ -338,5 +429,6 @@ class ShopModeTest {
 
     private companion object {
         const val SESSION = "2ff77920-3928-46e5-8a77-5e16c1e901c6"
+        const val EARLIER_SESSION = "3aa88931-4a39-47f6-9b88-6f27d2f012d7"
     }
 }

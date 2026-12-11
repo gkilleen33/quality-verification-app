@@ -67,6 +67,18 @@ interface TokenStore {
 
     fun setOwnPhone(value: String?) = Unit
 
+    /**
+     * Whether this account's first download on this phone is still to finish (v0.7.2, release
+     * scope row 81): true from a sign-in until a sync has read the server's list through.
+     * Home says so while it is, because the assessments arrive one at a time and a list of
+     * two looks like all of them. Kept with the tokens, so it survives a restart and goes
+     * with a sign-out. Defaulted for the stores that never hold it (the push's copy, test
+     * fakes), which read as nothing to wait for.
+     */
+    fun firstDownloadPending(): Boolean = false
+
+    fun setFirstDownloadPending(value: Boolean) = Unit
+
     fun clear()
 
     fun isSignedIn(): Boolean = refreshToken() != null

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -49,7 +50,9 @@ import com.qualityverifier.domain.PhoneEntry
 import com.qualityverifier.ui.appContainer
 import com.qualityverifier.ui.location.LocationOptIn
 import com.qualityverifier.ui.phone.PhoneNumberField
+import com.qualityverifier.ui.privacy.PrivacyPolicyLink
 import com.qualityverifier.ui.rememberAuthLabels
+import com.qualityverifier.ui.rememberKaguaLabels
 
 /**
  * Creating an account, which needs an invite code.
@@ -113,6 +116,9 @@ fun RegisterScreen(onRegistered: () -> Unit, onSignIn: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
+            // The app draws edge to edge, and the privacy policy link (row 77) is the last
+            // thing on the screen: without this a three-button navigation bar covers it.
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .imePadding()
             .padding(24.dp),
@@ -274,6 +280,10 @@ fun RegisterScreen(onRegistered: () -> Unit, onSignIn: () -> Unit) {
         TextButton(onClick = onSignIn, modifier = Modifier.fillMaxWidth()) {
             Text(labels.goToSignIn)
         }
+
+        // The privacy policy, readable before an account exists (v0.7.2, row 77). Last on the
+        // screen, under both buttons, so a thumb going for either does not land on it.
+        PrivacyPolicyLink(rememberKaguaLabels().privacyPolicy)
     }
 }
 

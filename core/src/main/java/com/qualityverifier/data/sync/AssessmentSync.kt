@@ -20,12 +20,14 @@ import com.qualityverifier.domain.WorkerSlot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Brings the phone's copy of the assessments up to date with the server's.
@@ -74,12 +76,52 @@ class AssessmentSync(
         val rosterWrites: Int = 0,
         /** The push steps that did not finish ([Pushed.failed]). */
         val failed: List<SyncStep> = emptyList(),
+        /**
+         * Assessments the server listed, the phone lacked, and the server then would not hand
+         * over: no connection by then, usually. They come with the next sync. Not ones passed
+         * over on purpose (dismissed here, or of a kind this build does not know).
+         */
+        val missed: Int = 0,
+        /**
+         * Those of [missed] that this run of the app had not missed before. A first download
+         * is cut short by these alone (row 81): an assessment the server fails to hand over
+         * on the retry as well is one it cannot serve, not a lost signal, and waiting on it
+         * would keep "can't reach the server" on Home for good on a phone that is online.
+         */
+        val newlyMissed: Int = 0,
     )
+
+    /** Assessments a sync of this run of the app could not fetch, by id. See [Result.newlyMissed]. */
+    private val missedBefore = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     private val _status = MutableStateFlow(SyncStatus())
 
     /** How the last [run] went: when it failed and what did not go, or nothing once one finished. */
     val status: StateFlow<SyncStatus> = _status.asStateFlow()
+
+    private val _firstDownloadPending = MutableStateFlow(tokens.firstDownloadPending())
+
+    /**
+     * True from a sign-in until the first [run] after it has read the server's list through
+     * (v0.7.2, row 81). On a phone that does not hold the account's assessments, they arrive
+     * one at a time with their photos, over minutes; Home showed one piece, then two, then
+     * five, with no sign that more were coming. While this is true each app's Home says so.
+     *
+     * Kept in the token store as well, so it survives a restart mid-download and goes with a
+     * sign-out. A run that fails leaves it set: the list was not read, so more may still come.
+     */
+    val firstDownloadPending: StateFlow<Boolean> = _firstDownloadPending.asStateFlow()
+
+    /**
+     * An account has entered on this phone, by a sign-in or by a registration. The container
+     * calls it from the auth client once the tokens are saved. A sign-in has a first download
+     * to wait for; a registration has nothing to fetch, and clears whatever an earlier account
+     * left in memory.
+     */
+    fun entered(bySignIn: Boolean) {
+        tokens.setFirstDownloadPending(bySignIn)
+        _firstDownloadPending.value = bySignIn
+    }
 
     /**
      * Pushes what the phone owes, then fetches anything it does not have, and records in
@@ -95,7 +137,61 @@ class AssessmentSync(
 
     private val runLock = Mutex()
 
+    /**
+     * Runs [block] while no sync is running, and lets none start until it returns (v0.7.2,
+     * row 76). The clear after an account is deleted runs in here: a sync that wrote an
+     * assessment or a photo during the clear, or after it, would put back what the person
+     * had just deleted.
+     *
+     * The lock is what guarantees it: [block] starts only once the running sync has left,
+     * and a sync that asks meanwhile waits. The flag is what makes the wait short: the
+     * running sync stops at its next step, before it writes anything more, and one queued
+     * ahead of [block] stops as soon as it gets the lock. One queued behind [block] may
+     * find the flag already down and run; the caller has removed the tokens by then, so it
+     * asks the server for nothing.
+     *
+     * @param whileWaiting run once the flag is up, and again every [STOP_POLL_MILLIS] until
+     *   the lock is free. The container cancels the requests in flight here, so the running
+     *   sync is not left waiting on a photo. More than once, because the sync may have
+     *   passed its last check and started one more request just after the first cancel.
+     */
+    suspend fun <T> stoppedWhile(whileWaiting: () -> Unit = {}, block: suspend () -> T): T {
+        stopAsked.incrementAndGet()
+        try {
+            whileWaiting()
+            // Polled rather than queued for, so there is a moment to cancel again in. A
+            // sync queued ahead gets the lock first, finds the flag up and leaves at once.
+            while (!runLock.tryLock()) {
+                delay(STOP_POLL_MILLIS)
+                whileWaiting()
+            }
+            try {
+                return block()
+            } finally {
+                runLock.unlock()
+            }
+        } finally {
+            stopAsked.decrementAndGet()
+        }
+    }
+
+    private val stopAsked = AtomicInteger(0)
+
+    /**
+     * Ends this sync if [stoppedWhile] is waiting for it. As a cancellation, which every
+     * caller already treats as "not a failure": the status keeps what the last finished
+     * sync left, and no screen says the sync failed.
+     */
+    private fun stopIfAsked() {
+        if (stopAsked.get() > 0) throw CancellationException("Sync stopped: the phone's copy is being cleared")
+    }
+
     private suspend fun runOnce(): Result {
+        stopIfAsked()
+        // Whose first download this run may end (row 81). A run started for an account that
+        // has since signed out must not end the next account's.
+        val account = tokens.userId()
+        val firstDownload = _firstDownloadPending.value
         val result = try {
             pushAndPull()
         } catch (e: CancellationException) {
@@ -104,7 +200,14 @@ class AssessmentSync(
             _status.value = SyncStatus(failedAt = now(), failed = listOf(SyncStep.PULL), lastSucceededAt = _status.value.lastSucceededAt)
             throw e
         }
-        val failed = result.failed + listOfNotNull(SyncStep.PULL.takeUnless { result.reachedServer })
+        // During a first download, an assessment the server listed and would not hand over is
+        // a download that did not finish: the signal went part-way. Said as a failed pull, so
+        // Home shows "can't reach the server" with its "Try again" rather than a short list
+        // and nothing else (row 81). On an ordinary sync it is as before: fetched next time.
+        // Only for assessments not missed before: one that fails on the retry too does not
+        // hold the download open.
+        val cutShort = firstDownload && result.reachedServer && result.newlyMissed > 0
+        val failed = result.failed + listOfNotNull(SyncStep.PULL.takeIf { !result.reachedServer || cutShort })
         // The pieces on the phone are the server's as of any sync that reached it, even one
         // where a single row was refused.
         val reached = if (result.reachedServer) now() else _status.value.lastSucceededAt
@@ -112,6 +215,12 @@ class AssessmentSync(
             SyncStatus(lastSucceededAt = reached)
         } else {
             SyncStatus(failedAt = now(), failed = failed, lastSucceededAt = reached)
+        }
+        // The server's list was read through and everything on it fetched: whatever it had for
+        // this account is on the phone, so the first download after a sign-in is over.
+        if (firstDownload && result.reachedServer && !cutShort && account != null && tokens.userId() == account) {
+            tokens.setFirstDownloadPending(false)
+            _firstDownloadPending.value = false
         }
         return result
     }
@@ -133,6 +242,7 @@ class AssessmentSync(
         // answer is better than assuming either way.
         // The account's own number comes with it (row 52), for the studio form; a server
         // before v0.7.0 sends none, and the copy from sign-in is kept.
+        stopIfAsked()
         client.profileFlags()?.let { flags ->
             tokens.setTester(flags.isTester)
             // A shop's tablet (row 12), on the same footing: the sign-in answer set it, and
@@ -142,7 +252,9 @@ class AssessmentSync(
         }
 
         // The roster comes down before the sessions that refer to it.
+        stopIfAsked()
         if (rosterEnabled) client.workers()?.let { roster ->
+            stopIfAsked()
             workers.mergeFromServer(
                 roster.map {
                     ServerWorker(
@@ -156,12 +268,15 @@ class AssessmentSync(
             )
         }
         // The studio list too, with the server's word on which are linked.
+        stopIfAsked()
         if (rosterEnabled) client.studios()?.let { list ->
+            stopIfAsked()
             studios.mergeFromServer(
                 list.map { ServerStudio(it.id, it.name, it.phone, it.archivedAt, it.linked) },
             )
         }
 
+        stopIfAsked()
         val remote = client.sessions()
             ?: return@withContext Result(
                 0, deletes, reachedServer = false, reviews = reviews, names = names, rosterWrites = rosterWrites,
@@ -173,7 +288,11 @@ class AssessmentSync(
         // alone. Fetching them back would make the delete look like it failed.
         val dismissed = sessions.dismissedSessions()
         var fetched = 0
+        var missed = 0
+        var newlyMissed = 0
         for (summary in remote) {
+            // Before each assessment, so a clear waits for one request at most, not the list.
+            stopIfAsked()
             if (summary.id in dismissed) continue
             // A piece's stage (V44, row 55) changes without its assessments changing, so it is
             // read from every summary, not only from the ones fetched below. Kept only when
@@ -190,7 +309,15 @@ class AssessmentSync(
             // be skipped without a second request.
             if (localStamp != null && localStamp >= summary.updatedAt) continue
 
-            val detail = client.session(summary.id) ?: continue
+            val detail = client.session(summary.id)
+            if (detail == null) {
+                missed++
+                // The first time this run of the app has missed it. One the server will not
+                // hand over twice running is not a lost signal: see [Result.newlyMissed].
+                if (missedBefore.add(summary.id)) newlyMissed++
+                continue
+            }
+            missedBefore.remove(summary.id)
             val itemType = ItemType.fromId(detail.session.itemTypeId)
             if (itemType == null) {
                 // A protocol this build does not know about — an older app against a newer
@@ -219,6 +346,7 @@ class AssessmentSync(
                 )
             }
 
+            stopIfAsked()
             sessions.writeSynced(
                 SyncedSession(
                     id = detail.session.id,
@@ -252,7 +380,7 @@ class AssessmentSync(
         }
         Result(
             fetched, deletes, reachedServer = true, reviews = reviews, names = names, rosterWrites = rosterWrites,
-            failed = pushed.failed,
+            failed = pushed.failed, missed = missed, newlyMissed = newlyMissed,
         )
     }
 
@@ -286,6 +414,7 @@ class AssessmentSync(
         val failed = mutableListOf<SyncStep>()
         suspend fun step(which: SyncStep, block: suspend () -> Pair<Int, Boolean>): Int =
             try {
+                stopIfAsked()
                 val (sent, allSent) = block()
                 if (!allSent) failed += which
                 sent
@@ -441,11 +570,13 @@ class AssessmentSync(
      * is the part somebody acts on.
      */
     private suspend fun fetchPhoto(sessionId: String, sha256: String): String? {
+        stopIfAsked()
         val bytes = client.blob(sha256)
         if (bytes == null) {
             Log.w(TAG, "Could not fetch a photo for $sessionId")
             return null
         }
+        stopIfAsked()
         val file = runCatching { images.newImageFile(sessionId) }.getOrNull() ?: return null
         return runCatching {
             file.writeBytes(bytes)
@@ -455,6 +586,9 @@ class AssessmentSync(
 
     private companion object {
         const val TAG = "AssessmentSync"
+
+        /** How often [stoppedWhile] looks for the lock, and cancels again, while a sync holds it. */
+        const val STOP_POLL_MILLIS = 50L
     }
 }
 
@@ -479,3 +613,18 @@ data class SyncStatus(
      */
     val lastSucceededAt: Long? = null,
 )
+
+/**
+ * When Home says a sign-in's first download is still running (v0.7.2, row 81): "Getting your
+ * pieces. More may appear." Apart from the screens, so both apps decide it the same way and a
+ * test can hold it.
+ */
+object FirstDownload {
+    /**
+     * While the first download is [pending], unless the last sync could not read from the
+     * server and no retry is running: the red "can't reach the server" box says that, and
+     * nothing is being fetched to wait for. Never on an ordinary sync, when nothing is pending.
+     */
+    fun shows(pending: Boolean, status: SyncStatus, syncing: Boolean): Boolean =
+        pending && !(!syncing && status.failedAt != null && SyncStep.PULL in status.failed)
+}

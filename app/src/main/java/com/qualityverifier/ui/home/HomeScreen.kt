@@ -28,6 +28,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,8 +45,10 @@ import com.qualityverifier.ui.parts.Parts
 import com.qualityverifier.ui.parts.RowCard
 import com.qualityverifier.ui.parts.StatusBox
 import com.qualityverifier.ui.parts.StatusKind
+import com.qualityverifier.ui.parts.StillGettingLine
 import com.qualityverifier.ui.parts.Wordmark
 import com.qualityverifier.ui.parts.lineStyle
+import com.qualityverifier.ui.privacy.PrivacyPolicy
 import com.qualityverifier.ui.rememberAuthLabels
 import com.qualityverifier.ui.rememberKaguaLabels
 import com.qualityverifier.ui.rememberUpdateLabels
@@ -82,11 +85,15 @@ fun HomeScreen(
     val authLabels = rememberAuthLabels()
     val viewModel: HomeViewModel = viewModel(factory = HomeViewModel.factory(container, shopMode))
     val offline by viewModel.offline.collectAsState()
+    val gettingReports by viewModel.gettingReports.collectAsState()
     val update by container.appVersionCheck.state.collectAsState()
     val updateLabels = rememberUpdateLabels()
     var askingOwner by remember { mutableStateOf(false) }
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     val chrome = HomeChrome.of(shopMode)
+    val context = LocalContext.current
+    // The privacy policy row (row 77) found no browser: its address shows under it.
+    var policyAddressShown by rememberSaveable { mutableStateOf(false) }
 
     if (askingOwner) {
         OwnerPasswordDialog(
@@ -112,6 +119,14 @@ fun HomeScreen(
             },
             onSignOut = onSignOut,
             onAccountDeleted = onAccountDeleted,
+            // Kagua's own row (v0.7.2, row 77), passed in so Fundi Bora's menu gains nothing.
+            // It opens the page in the browser and closes the menu, as a row that opens a
+            // screen does; with no browser the menu stays, showing the address.
+            extraItems = listOf(
+                PrivacyPolicy.menuItem(words, policyAddressShown) {
+                    PrivacyPolicy.menuTap(context, closeMenu = { menuOpen = false }) { policyAddressShown = it }
+                },
+            ),
             // What the Profile screen said under "Account", and its version line.
             foot = {
                 Text(authLabels.humanReviewNotice, style = lineStyle, color = Parts.Muted)
@@ -153,6 +168,11 @@ fun HomeScreen(
             item {
                 StatusBox(StatusKind.FAILURE, words.offlineTitle, words.offlineLine, words.tryAgain, onButton = viewModel::refresh)
             }
+        }
+        // After a sign-in the reports download one at a time (row 81). Said here, where the
+        // red box says the server cannot be reached, and above the list on My reports.
+        if (gettingReports) {
+            item { StillGettingLine(words.gettingReports) }
         }
         item {
             Text(words.homeQuestion, color = Parts.Ink, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)

@@ -2,6 +2,7 @@ package com.qualityverifier.data.auth
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.SharedPreferences
 
 /**
  * Which account the phone's local data belongs to.
@@ -12,6 +13,18 @@ import android.content.Context
 interface LocalAccountOwner {
     fun userId(): String?
     fun record(userId: String)
+
+    /**
+     * Whether the local data is owed a clear that has not finished (v0.7.2, row 76): the
+     * server has deleted the account, and the phone's copy has not all gone yet. Kept here
+     * for the reason the owner is: it has to outlive the tokens, and the process.
+     */
+    fun clearOwed(): Boolean
+
+    fun oweClear()
+
+    /** Nobody's, once the clear is done. Takes the owed clear with it, in one write. */
+    fun forget()
 }
 
 /**
@@ -22,10 +35,12 @@ interface LocalAccountOwner {
  * which keeps the previous account's data for the next one: the one failure this exists
  * to prevent.
  */
-class PrefsLocalAccountOwner(context: Context) : LocalAccountOwner {
+class PrefsLocalAccountOwner(private val prefs: SharedPreferences) : LocalAccountOwner {
 
-    private val prefs = context.applicationContext
-        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    // The app's constructor. The one taking the prefs directly lets plain JVM tests run.
+    constructor(context: Context) : this(
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+    )
 
     override fun userId(): String? = prefs.getString(KEY_USER, null)?.takeIf { it.isNotBlank() }
 
@@ -36,14 +51,32 @@ class PrefsLocalAccountOwner(context: Context) : LocalAccountOwner {
         prefs.edit().putString(KEY_USER, userId).commit()
     }
 
+    override fun clearOwed(): Boolean = prefs.getBoolean(KEY_CLEAR_OWED, false)
+
+    // commit(): the clear starts straight after this, and a process killed during it must
+    // find the record at its next start.
+    @SuppressLint("ApplySharedPref")
+    override fun oweClear() {
+        prefs.edit().putBoolean(KEY_CLEAR_OWED, true).commit()
+    }
+
+    // One commit for both, so a process killed here leaves either the whole record or none
+    // of it: never an owner with nothing owed while the data is half gone.
+    @SuppressLint("ApplySharedPref")
+    override fun forget() {
+        prefs.edit().remove(KEY_USER).remove(KEY_CLEAR_OWED).commit()
+    }
+
     private companion object {
         const val PREFS_NAME = "kagua_local_account"
         const val KEY_USER = "user_id"
+        const val KEY_CLEAR_OWED = "clear_owed"
     }
 }
 
 /**
- * Clears the phone's local data when a different account signs in.
+ * Clears the phone's local data when a different account signs in, and when the account is
+ * deleted (v0.7.2, row 76).
  *
  * Signing out clears only the tokens. Room and the photos stay, so that somebody who signs
  * out and back in keeps work the server has not seen yet. Without this, the next account
@@ -72,13 +105,65 @@ class LocalAccountGuard(
      *
      * If the clear throws, nothing is recorded and the exception reaches the sign-in,
      * which fails: better than signing the new account in on top of the old one's data.
+     *
+     * A clear still owed to a deleted account (row 76) is done here too, whoever signs in:
+     * the one at the start of the app failed, or has not run because the app was not
+     * restarted. One at a time with [clearForDeletedAccount] and [finishOwedClear], so a
+     * sign-in during either waits for it and cannot have its own first sync cleared behind it.
      */
+    @Synchronized
     fun beforeSigningIn(userId: String): Boolean {
         val recorded = owner.userId()
-        val clear = recorded != null && recorded != userId
+        val owed = owner.clearOwed()
+        val clear = owed || (recorded != null && recorded != userId)
         if (clear) clearLocalData()
+        if (owed) owner.forget()
         owner.record(userId)
         return clear
+    }
+
+    /** Whether a deleted account's clear is still owed (row 76). */
+    val clearOwed: Boolean get() = owner.clearOwed()
+
+    /**
+     * Notes that the local data is owed a clear, the moment the server confirms it has
+     * deleted the account (row 76), so that a process killed before
+     * [clearForDeletedAccount] finishes still clears at its next start.
+     */
+    fun oweClear() = owner.oweClear()
+
+    /**
+     * Clears the local data now, for the account the server has just deleted (v0.7.2, row
+     * 76). Blocking, as the clear is; called off the main thread.
+     *
+     * The clear stays owed afterwards, until [forgetDeletedAccount]: the caller removes the
+     * tokens in between, and a process killed before they are gone must find the clear
+     * owed at its next start, or it would open signed in to an account that no longer
+     * exists. If the clear throws, it stays owed, and the exception reaches the caller.
+     */
+    @Synchronized
+    fun clearForDeletedAccount() {
+        owner.oweClear()
+        clearLocalData()
+    }
+
+    /**
+     * The phone is nobody's, and nothing is owed: the last step after a deleted account's
+     * data and tokens have both gone.
+     */
+    @Synchronized
+    fun forgetDeletedAccount() = owner.forget()
+
+    /**
+     * Finishes a clear a deleted account is still owed, at the start of the app. Returns
+     * whether there was one. Blocking; called off the main thread.
+     */
+    @Synchronized
+    fun finishOwedClear(): Boolean {
+        if (!owner.clearOwed()) return false
+        clearLocalData()
+        owner.forget()
+        return true
     }
 
     /**
