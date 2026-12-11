@@ -7,7 +7,6 @@ import com.qualityverifier.domain.SessionSummary
 import com.qualityverifier.fundi.ui.workers.WorkerPages
 import com.qualityverifier.text.improvementList
 import com.qualityverifier.text.improvementRows
-import com.qualityverifier.text.isImprovementList
 import com.qualityverifier.text.parseAssistantContent
 import java.util.concurrent.ConcurrentHashMap
 
@@ -18,13 +17,14 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Until v0.7.2 the number was the size of [WorkerPages.problemsIn], which answers a different
  * question (which problems the record holds against the piece) by the server's counting
- * rules. The two differed for:
+ * rules. Where a list is drawn, the two differed for:
  *  - a finding with no title: counted, and given no row ([improvementRows]);
  *  - a reply in the oldest shape, whose verdict lists defects: the defects were counted, and
  *    the list's rows are the diagnosis's findings (row 54);
- *  - a list-shaped diagnosis whose findings carry none of what_i_see, what_it_means and
- *    what_to_do, followed by a reply with a verdict and no diagnosis: counted as none, with
- *    the list still on the screen.
+ *  - a reply followed by one with a verdict and no diagnosis: the later verdict's defects
+ *    were counted, or none, with the list still on the screen.
+ * None of these reads 0 for a reply as the prompt writes it today. What did, on every piece
+ * of a phone that had downloaded them, is the read described at [PieceAssessmentReader].
  */
 object ImprovementCount {
 
@@ -34,30 +34,20 @@ object ImprovementCount {
      *
      * The list is the one the assessment screen treats as current: the newest reply that sent
      * a diagnosis, drawn by [improvementList], which also draws a reply from before prompt E
-     * (row 54). Its rows are the count when either
-     *  - the diagnosis is in prompt E's own shape, where a later verdict lists no defects and
-     *    so changes nothing about the list; or
-     *  - no newer reply carries a verdict. In the older shapes a later verdict on its own is a
-     *    correction: its defects are the problems, or, with none, the piece is put right.
+     * (row 54). When that reply draws as a list, the count is its rows, whatever came after.
      *
-     * Otherwise the count is the number of problems, as before: an older reply drawn as the
-     * old card, a correction, a piece with nothing found (0).
+     * When it does not, the count is the number of problems, as before: an older reply drawn
+     * as the old card, a piece with nothing to put right (0), an assessment with no diagnosis
+     * yet (0), a diagnosis that would not decode (null).
      */
     fun of(messages: List<ChatMessage>): Int? {
-        val newestFirst = messages.filter { it.role == Role.ASSISTANT }
+        val list = messages.asReversed()
+            .asSequence()
+            .filter { it.role == Role.ASSISTANT }
             .map { parseAssistantContent(it.text) }
-            .asReversed()
-        val diagnosisIndex = newestFirst.indexOfFirst { it.sentDiagnosis }
-        val verdictIndex = newestFirst.indexOfFirst { it.verdict != null }
-        val diagnosisReply = newestFirst.getOrNull(diagnosisIndex)
-        val list = diagnosisReply?.improvementList()
-        if (list != null) {
-            val promptE = diagnosisReply.diagnosis?.isImprovementList == true
-            // A smaller index is a newer reply.
-            val verdictSince = verdictIndex in 0 until diagnosisIndex
-            if (promptE || !verdictSince) return improvementRows(list).size
-        }
-        return WorkerPages.problemsIn(messages)?.size
+            .firstOrNull { it.sentDiagnosis }
+            ?.improvementList()
+        return list?.let { improvementRows(it).size } ?: WorkerPages.problemsIn(messages)?.size
     }
 }
 
@@ -71,6 +61,11 @@ object ImprovementCount {
  * replies in between, found none, and kept "0 improvements" for that version, which never
  * changed again. So the version now includes the number of messages, and a read is kept only
  * when it found as many messages as the list says the assessment has.
+ *
+ * One case is left: an assessment downloaded again whose conversation changed and kept the
+ * same number of messages, read between the row and the messages. Turns are only ever added,
+ * so it takes two phones that each added a turn to the same assessment; its count then
+ * waits for the assessment's next turn or the next start of the app.
  */
 class PieceAssessmentReader(
     private val messagesOf: suspend (String) -> List<ChatMessage>,

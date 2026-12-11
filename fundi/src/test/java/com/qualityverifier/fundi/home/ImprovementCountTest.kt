@@ -4,19 +4,33 @@ import com.qualityverifier.domain.ChatMessage
 import com.qualityverifier.domain.ItemType
 import com.qualityverifier.domain.Role
 import com.qualityverifier.domain.SessionSummary
+import com.qualityverifier.domain.Worker
 import com.qualityverifier.fundi.ui.home.ImprovementCount
 import com.qualityverifier.fundi.ui.home.PieceAssessmentReader
 import com.qualityverifier.fundi.ui.home.PieceLines
+import com.qualityverifier.fundi.ui.home.PiecesViewModel
+import com.qualityverifier.fundi.ui.workers.WorkerPageRows
 import com.qualityverifier.fundi.ui.workers.WorkerPages
 import com.qualityverifier.text.DetailKind
 import com.qualityverifier.text.ImprovementQuestion
 import com.qualityverifier.text.improvementList
 import com.qualityverifier.text.improvementRows
 import com.qualityverifier.text.parseAssistantContent
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.lang.reflect.Proxy
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Home and the piece's page show the true number of improvements (v0.7.2, release scope row
@@ -56,18 +70,41 @@ class ImprovementCountTest {
     /**
      * A piece still being made, as Nathan's camping stool was on 4 December 2026: three
      * improvements (moderate, minor, cosmetic) and no verdict, since the prompt gives none
-     * for work in progress. Short fields only, as prompt E's replies of 20 November were.
+     * for work in progress. Every finding carries the fields the prompt asks for.
      */
     private val inProgress = """
         This is the right time to check it. Everything below is easy to reach now.
 
         ```fb-diagnosis
         {"language":"en","one_check":"Did you drill the leg holes by eye?","findings":[
-          {"title":"Tighten the cross brace under the seat","severity":"moderate","fix_line":"Tighten both bolts on the cross brace.",
+          {"title":"Tighten the cross brace under the seat","area":"structural","severity":"moderate","dimension":"joint_fit",
+           "what_i_see":"The cross brace moves when the seat is pressed.","what_it_means":"The stool will rock under a customer.",
+           "what_to_do":"Tighten both bolts and check the brace sits flat.","fix_line":"Tighten both bolts on the cross brace.",
            "customer_line":"A firm brace keeps the stool steady.","row_line":"A loose brace makes the stool feel unsafe."},
-          {"title":"Sand the leg ends flat","severity":"minor","fix_line":"Sand the four leg ends flat.",
+          {"title":"Sand the leg ends flat","area":"level","severity":"minor","dimension":"frame_squareness",
+           "what_i_see":"Two leg ends are cut at a slight angle.","what_it_means":"The stool rocks on a flat floor.",
+           "what_to_do":"Sand the four leg ends until the stool sits flat.","fix_line":"Sand the four leg ends flat.",
            "customer_line":"Flat ends stop the stool rocking.","row_line":"A rocking stool looks badly made."},
-          {"title":"Trim the loose canvas threads","severity":"cosmetic","fix_line":"Cut the loose threads and seal the edge."}
+          {"title":"Trim the loose canvas threads","area":"upholstery","severity":"cosmetic","dimension":"finishing",
+           "what_i_see":"Loose threads along the seat's front edge.","what_it_means":"The seat looks unfinished.",
+           "what_to_do":"Cut the threads and seal the edge.","fix_line":"Cut the loose threads and seal the edge.",
+           "customer_line":"A clean edge looks finished.","row_line":"Loose threads make the stool look unfinished."}
+        ]}
+        ```
+    """.trimIndent()
+
+    /**
+     * A list whose findings carry only the short lines, as ImprovementListTest's reply does.
+     * The prompt asks for more on every finding, and the list draws this all the same.
+     */
+    private val shortLinesOnly = """
+        The daybed is close to selling. Three things to put right first.
+
+        ```fb-diagnosis
+        {"language":"en","findings":[
+          {"title":"Glue and screw the back rail to the posts","severity":"serious","fix_line":"Glue and screw the back rail."},
+          {"title":"Sand the top's front edge smooth","severity":"minor","fix_line":"Sand the front edge."},
+          {"title":"Fill the gap under the left arm","severity":"cosmetic","fix_line":"Fill the gap with wood filler."}
         ]}
         ```
     """.trimIndent()
@@ -168,15 +205,36 @@ class ImprovementCountTest {
         assertEquals(listRows(messages), ImprovementCount.of(messages))
     }
 
-    // ------------------------------------------------------------------ where it read 0
+    // ------------------------------------------------------------------ what comes after the list
 
     @Test
-    fun `row 79 - a later reply with a verdict and no diagnosis leaves the list's three, not 0`() {
-        // The maker answers the one question, and the model answers with a verdict alone. The
-        // list of three is still what the assessment screen shows.
+    fun `row 79 - a later verdict on its own does not change the number while the list is on the screen`() {
+        // The assessment screen still shows the list as the current one, so the line that
+        // leads to it says the list's number. Before v0.7.2 it was the later verdict's
+        // defects, or none.
+        val fixed = "```qv-verdict\n{\"verdict\":\"sound\",\"headline\":\"All fixed\",\"defects\":[]}\n```"
+        val corrected = "```qv-verdict\n{\"verdict\":\"fair\",\"headline\":\"Two left\",\"defects\":[" +
+            "{\"title\":\"Knot near the edge\",\"severity\":\"minor\",\"what_to_do\":\"Seal the knot.\"}," +
+            "{\"title\":\"Rough edge\",\"severity\":\"minor\",\"what_to_do\":\"Sand it.\"}]}\n```"
+        listOf(
+            conversation(oldest, fixed),
+            conversation(oldest, corrected),
+            conversation(oneList, fixed),
+            conversation(finished, "```qv-verdict\n{\"verdict\":\"fair\",\"headline\":\"Joint first\"}\n```"),
+        ).forEach { messages ->
+            assertEquals(listRows(messages), ImprovementCount.of(messages))
+        }
+        assertEquals("the count before v0.7.2", 0, WorkerPages.problemsIn(conversation(oldest, fixed))!!.size)
+        assertEquals(1, ImprovementCount.of(conversation(oldest, fixed)))
+    }
+
+    @Test
+    fun `row 79 - a list of short lines only, followed by a verdict alone, still counts its rows`() {
+        // The one construction in which the old rule read 0 for a list on the screen. The
+        // prompt asks for more on every finding, so no reply written to it is this one.
         val messages = conversation(
-            inProgress,
-            "```qv-verdict\n{\"verdict\":\"fair\",\"headline\":\"Tighten the brace first\"}\n```",
+            shortLinesOnly,
+            "```qv-verdict\n{\"verdict\":\"fair\",\"headline\":\"Rail first\"}\n```",
         )
         assertEquals(3, listRows(messages))
         assertEquals("the count before v0.7.2", 0, WorkerPages.problemsIn(messages)!!.size)
@@ -225,14 +283,16 @@ class ImprovementCountTest {
     }
 
     @Test
-    fun `row 79 - in the older shapes a later verdict on its own still decides`() {
-        // "Sound, all fixed" with no defects clears the diagnosis before it, as the stored
-        // defect count has it; a corrected verdict's defects are the problems.
+    fun `row 79 - an old card followed by a verdict on its own counts as before`() {
+        // No list is drawn for either reply, so the number is the record's: a later "sound,
+        // all fixed" clears the diagnosis before it, and a corrected verdict's defects count.
+        val card = oldest.replace(Regex(""","what_to_do":"[^"]*""""), "")
         val fixed = "```qv-verdict\n{\"verdict\":\"sound\",\"headline\":\"All fixed\",\"defects\":[]}\n```"
-        assertEquals(0, ImprovementCount.of(conversation(oldest, fixed)))
         val corrected = "```qv-verdict\n{\"verdict\":\"fair\",\"headline\":\"One left\",\"defects\":[" +
-            "{\"title\":\"Knot near the edge\",\"severity\":\"minor\",\"what_to_do\":\"Seal the knot.\"}]}\n```"
-        assertEquals(1, ImprovementCount.of(conversation(oldest, corrected)))
+            "{\"title\":\"Knot near the edge\",\"severity\":\"minor\"}]}\n```"
+        assertNull(listRows(conversation(card, fixed)))
+        assertEquals(0, ImprovementCount.of(conversation(card, fixed)))
+        assertEquals(1, ImprovementCount.of(conversation(card, corrected)))
     }
 
     @Test
@@ -293,6 +353,103 @@ class ImprovementCountTest {
         assertEquals(0, reader.read(summary(messageCount = whole.size)).improvements)
         onPhone = whole
         assertEquals(3, reader.read(summary(messageCount = whole.size)).improvements)
+    }
+
+    @Test
+    fun `row 79 - an assessment downloaded again is read again when its new messages land`() = runTest {
+        // The server's copy is newer: a turn was added on another phone. The sync writes the
+        // row with its new updatedAt, deletes the old messages, then writes the new ones.
+        val before = conversation(inProgress)
+        val after = conversation(inProgress) + listOf(
+            ChatMessage("u1", Role.USER, "I was wrong about the threads."),
+            ChatMessage(
+                "a1b", Role.ASSISTANT,
+                "```fb-diagnosis\n{\"findings\":[{\"title\":\"Tighten the cross brace under the seat\",\"severity\":\"moderate\"," +
+                    "\"what_to_do\":\"Tighten both bolts.\",\"fix_line\":\"Tighten both bolts.\"}]}\n```",
+            ),
+        )
+        var onPhone = before
+        val reader = PieceAssessmentReader(messagesOf = { onPhone }, intakeCodeOf = { null })
+        assertEquals(3, reader.read(summary(messageCount = before.size)).improvements)
+
+        // The row first: the new updatedAt, the old messages still there.
+        assertEquals(3, reader.read(summary(messageCount = before.size, updatedAt = NOV_20 + 5)).improvements)
+        // The old messages deleted.
+        onPhone = emptyList()
+        assertEquals(0, reader.read(summary(messageCount = 0, updatedAt = NOV_20 + 5)).improvements)
+        // The new ones written.
+        onPhone = after
+        assertEquals(1, reader.read(summary(messageCount = after.size, updatedAt = NOV_20 + 5)).improvements)
+    }
+
+    @Test
+    fun `row 79 - Home's own view model shows three once a downloaded assessment's messages land`() {
+        // Through PiecesViewModel itself, in the order the sync writes: before v0.7.2 the
+        // second read never happened, and this waited for a 3 that did not come.
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        try {
+            runBlocking {
+                val whole = conversation(inProgress)
+                val onPhone = AtomicReference(emptyList<ChatMessage>())
+                val summaries = MutableStateFlow(listOf(summary(messageCount = 0)))
+                val model = PiecesViewModel(
+                    sessions = stub("observeUnsentPieceIds" to { flowOf(emptySet<String>()) }),
+                    sync = null,
+                    workers = stub("observeWorkers" to { flowOf(emptyList<Worker>()) }),
+                    summaries = summaries,
+                    messagesOf = { onPhone.get() },
+                    intakeCodeOf = { null },
+                )
+
+                // The row is on the phone and its messages are not.
+                val early = withTimeout(10_000) { model.pieces.first { it != null } }
+                assertEquals(0, early!!.single().newest.improvements)
+
+                // The messages land: the list emits again, with the same id and updatedAt.
+                onPhone.set(whole)
+                summaries.value = listOf(summary(messageCount = whole.size))
+                val late = withTimeout(10_000) {
+                    model.pieces.first { it?.singleOrNull()?.newest?.improvements == 3 }
+                }
+                assertEquals("3 improvements · checked 20 Nov", PieceLines.line(late!!.single().newest))
+            }
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `row 79 - a worker's page shows the same number as Home for the same assessment`() {
+        // The worker's page lists the piece with "the same line as Home's". Its problems
+        // (two, by the record's rules) are not what the line counts.
+        val messages = conversation(oldest)
+        val newest = WorkerPages.Assessment(
+            summary = summary(messageCount = messages.size),
+            purpose = null,
+            problems = WorkerPages.problemsIn(messages),
+            improvements = ImprovementCount.of(messages),
+        )
+        val piece = WorkerPages.Piece("stool", newest.summary, parts = listOf(null), assessments = listOf(newest))
+
+        val row = WorkerPageRows.named(listOf(piece)).single()
+
+        assertEquals(2, newest.problems!!.size)
+        assertEquals("1 improvement · checked 20 Nov", row.line)
+        assertEquals(PieceLines.line(ImprovementCount.of(messages), NOV_20), row.line)
+    }
+
+    /** An interface whose named methods answer, and whose others fail. */
+    private inline fun <reified T : Any> stub(vararg answers: Pair<String, () -> Any?>): T {
+        val byName = answers.toMap()
+        return Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { proxy, method, _ ->
+            when (method.name) {
+                "toString" -> "stub ${T::class.java.simpleName}"
+                "hashCode" -> System.identityHashCode(proxy)
+                "equals" -> false
+                else -> byName[method.name]?.invoke()
+                    ?: throw UnsupportedOperationException("${T::class.java.simpleName}.${method.name} is not stubbed")
+            }
+        } as T
     }
 
     @Test
