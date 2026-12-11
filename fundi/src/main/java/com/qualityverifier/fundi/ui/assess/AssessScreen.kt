@@ -126,6 +126,8 @@ fun AssessScreen(
     onSendReport: () -> Unit = {},
     /** "Back to the <piece>" on the same screen: the piece's page. */
     onBackToPiece: () -> Unit = onDone,
+    /** The screen the phone's Back returns to, by name, for the conversation's Back bar (row 80). */
+    backLabel: String? = null,
 ) {
     val container = fundiContainer()
     val viewModel: AssessViewModel = viewModel(
@@ -439,6 +441,7 @@ fun AssessScreen(
                 isTester = viewModel.isTester,
                 reviewHelpful = reviewHelpful,
                 onAnswerHelpful = viewModel::answerReviewHelpful,
+                backLabel = backLabel,
             )
         }
 
@@ -505,6 +508,8 @@ private fun Conversation(
     isTester: Boolean,
     reviewHelpful: Boolean?,
     onAnswerHelpful: (Boolean) -> Unit,
+    /** Where the phone's Back goes from here, by name (row 80); null draws no Back bar. */
+    backLabel: String? = null,
 ) {
     // The conversation as drawn (row 29): each translated reply in its original's place, and
     // the app's turns naming each improvement by its shown title, so everything below pairs
@@ -584,6 +589,8 @@ private fun Conversation(
     }
 
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
+        // Back, naming where it goes, above everything else, as on every screen below Home.
+        backLabel?.let { AssessBackBar(it) }
         LanguageSwitch(shownLanguage, labels, translationState, onShowLanguage, onRetryTranslation)
         LazyColumn(
             Modifier.weight(1f).padding(horizontal = 16.dp),

@@ -724,6 +724,8 @@ fun FundiNav() {
                 isFinal = entry.arguments?.getBoolean("final") ?: false,
                 pieceMine = !theirs,
                 givenLabel = givenLabel,
+                // Back at the top of the conversation, naming the screen under this one (row 80).
+                backLabel = backLabel(navController, entry),
                 presetStudio = Routes.studioOf(entry.arguments?.getString("studio")),
                 // "Back to the <piece>" on the closing screen (row 56): the piece's page, also
                 // when this final assessment was opened from Send report on top of it.
@@ -781,24 +783,41 @@ private fun backLabel(
     val words = FundiScreenLabels.ENGLISH
     val previous = remember(entry) { navController.previousBackStackEntry }
     val container = fundiContainer()
-    return when (previous?.destination?.route) {
-        Routes.HOME -> words.home
-        Routes.WORKERS -> words.myWorkers
-        Routes.STUDIOS -> words.studiosIWorkFor
-        Routes.ALL_PIECES -> words.allPieces
-        Routes.NEW_PIECE -> words.newPieceTitle
+    val route = previous?.destination?.route
+    // The piece's or the worker's own name, where the screen under this one is theirs.
+    val name: String? = when (route) {
         Routes.PIECE -> {
-            val pieceId = previous.arguments?.getString("pieceId")
+            val pieceId = previous?.arguments?.getString("pieceId")
             val pieces by piecesViewModel(navController, entry).pieces.collectAsState()
-            pieces?.firstOrNull { it.pieceId == pieceId }?.let(::pieceName) ?: words.home
+            pieces?.firstOrNull { it.pieceId == pieceId }?.let(::pieceName)
         }
         Routes.WORKER_PAGE -> {
-            val workerId = previous.arguments?.getString("workerId")
+            val workerId = previous?.arguments?.getString("workerId")
             val roster by container.workerRepository.observeWorkers().collectAsState(initial = emptyList())
-            roster.firstOrNull { it.id == workerId }?.name ?: words.myWorkers
+            roster.firstOrNull { it.id == workerId }?.name
         }
-        else -> words.home
+        else -> null
     }
+    return backLabelFor(route, words, name)
+}
+
+/**
+ * The words of [backLabel], apart from Compose so they are tested without a device: what Back
+ * says when the screen under the current one is [route], a route's pattern. [name] is the
+ * piece's or the worker's own name, when the screen under is one of theirs and its name is
+ * known.
+ */
+internal fun backLabelFor(route: String?, words: FundiScreenLabels, name: String? = null): String = when (route) {
+    Routes.HOME -> words.home
+    Routes.WORKERS -> words.myWorkers
+    Routes.STUDIOS -> words.studiosIWorkFor
+    Routes.ALL_PIECES -> words.allPieces
+    Routes.NEW_PIECE -> words.newPieceTitle
+    Routes.PIECE -> name ?: words.home
+    Routes.WORKER_PAGE -> name ?: words.myWorkers
+    // A final assessment opened from Send report (row 27) goes back to it (row 80).
+    Routes.SEND_REPORT -> words.sendReport
+    else -> words.home
 }
 
 /**
