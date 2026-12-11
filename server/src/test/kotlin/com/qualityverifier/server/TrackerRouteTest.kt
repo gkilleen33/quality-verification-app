@@ -17,9 +17,11 @@ import com.qualityverifier.server.TermsWorld.Companion.signedInAs
 import com.qualityverifier.server.db.UserRow
 import com.qualityverifier.server.mpesa.CounterpartyCoder
 import com.qualityverifier.server.routes.TrackerTransactionDto
+import com.qualityverifier.server.terms.Agreement
 import com.qualityverifier.server.terms.ConsentAction
 import com.qualityverifier.server.terms.ConsentKind
 import com.qualityverifier.server.terms.TermsGate
+import com.qualityverifier.server.terms.TermsLanguage
 import com.qualityverifier.server.terms.TermsTexts
 import com.qualityverifier.server.tracker.TrackerAnnotation
 import com.qualityverifier.server.tracker.TrackerAnnotationOutcome
@@ -1017,6 +1019,43 @@ class TrackerRouteTest {
             HttpStatusCode.Conflict,
             client.agreeToVersion(world, "tracker_send", TrackerConsentText.VERSION_2026_11, newHash).status,
         )
+    }
+
+    // ------------------------------------------------------------ row 84: the terms of 2026-12-11
+
+    @Test
+    fun `row 84 - an account that agreed to the 2026-11-24 terms is asked to accept them again`() = testApplication {
+        val world = TermsWorld()
+        val client = world.mountTracker(this)
+        suspend fun status() = Json.parseToJsonElement(client.status(world).bodyAsText()).jsonObject
+        // Where a PesaLog 0.2.0 account stands at the deploy: both boxes agreed at 2026-11-24, and
+        // both questions agreed at the questions' current label.
+        fun agreement(version: String, sha: String) = Agreement(Audience.FUNDI, version, TermsLanguage.ENGLISH, sha, 2)
+        val oldTerms = agreement("2026-11-24", "bd63f32ccfefc3abdd9dcb65172d32ec95d08142d21af2f3d61519fe7e64ef44")
+        world.consents.rows += FakeConsentStore.Row(world.fundi.id, ConsentKind.TRACKER_TERMS, ConsentAction.AGREED, oldTerms)
+        world.consents.rows += FakeConsentStore.Row(world.fundi.id, ConsentKind.TRACKER_TRANSFER, ConsentAction.AGREED, oldTerms)
+        listOf(ConsentKind.TRACKER_READ, ConsentKind.TRACKER_SEND).forEach { kind ->
+            val sha = TrackerConsentText.published.getValue(Triple(kind.id, TrackerConsentText.VERSION, "en"))
+            world.consents.rows += FakeConsentStore.Row(
+                world.fundi.id, kind, ConsentAction.AGREED, agreement(TrackerConsentText.VERSION, sha),
+            )
+        }
+        assertTrue("2026-11-24 is still the version required", TrackerConsentText.TERMS_VERSION != "2026-11-24")
+
+        // The terms screen again, at the new version, and nothing accepted meanwhile.
+        val before = status()
+        assertTrue(before["terms_required"]!!.jsonPrimitive.boolean)
+        assertEquals(TrackerConsentText.TERMS_VERSION, before["terms"]!!.jsonObject["version"]!!.jsonPrimitive.content)
+        val refused = client.upload(world, transaction())
+        assertEquals(HttpStatusCode.Forbidden, refused.status)
+        assertTrue(refused.bodyAsText().contains("tracker_terms_required"))
+        assertTrue(store.transactions.isEmpty())
+
+        // Accepted again: the upload goes through.
+        assertEquals(HttpStatusCode.NoContent, client.agreeToTrackerTerms(world).status)
+        assertFalse(status()["terms_required"]!!.jsonPrimitive.boolean)
+        assertEquals(HttpStatusCode.OK, client.upload(world, transaction()).status)
+        assertEquals(1, store.transactions.size)
     }
 
     @Test

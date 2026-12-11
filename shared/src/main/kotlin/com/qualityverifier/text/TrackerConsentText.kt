@@ -28,8 +28,13 @@ object TrackerConsentText {
      *
      * 2026-11-24: the lists of what PesaLog keeps and sends carry the two sentences of the
      * questions' new wording (row 33).
+     *
+     * 2026-12-11 (Nathan, 11 December 2026): the app is ExpenseLog throughout (row 82), the six
+     * bracketed notes to the drafter are gone with nothing in their place (row 84), and
+     * sections 1, 6 and 7 say DIL uses the records to improve the app as well as for research
+     * (row 85). Every account accepts the terms again before anything more is sent.
      */
-    const val TERMS_VERSION = "2026-11-24"
+    const val TERMS_VERSION = "2026-12-11"
 
     /**
      * The label stored in `consents.version` for both questions.
