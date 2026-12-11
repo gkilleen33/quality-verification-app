@@ -63,7 +63,8 @@ fun Route.trackerRoutes(store: TrackerStore, coder: CounterpartyCoder?, auth: Au
                     terms = status.version?.let { terms.describe(TermsApp.TRACKER, it) },
                     transferAgreed = status.transferAgreed,
                     readAgreed = terms.gate.agreed(userId, ConsentKind.TRACKER_READ),
-                    sendAgreed = terms.gate.agreed(userId, ConsentKind.TRACKER_SEND),
+                    sendAgreed = terms.gate.trackerSendingInForce(userId),
+                    sendAskedAgain = terms.gate.trackerSendingAskedAgain(userId),
                 ),
             )
         }
@@ -217,7 +218,9 @@ private suspend fun ApplicationCall.trackerAccount(auth: AuthStore): String? {
 
 /**
  * As [trackerAccount], and the account has agreed to PesaLog's current terms and its newest
- * `tracker_send` row is an agreement.
+ * `tracker_send` row is an agreement to a wording still in force (row 86). An agreement to an
+ * older wording is refused with the same code as none, so ExpenseLog 0.2.0 turns sending off
+ * as it always has on that code.
  */
 private suspend fun ApplicationCall.trackerSender(auth: AuthStore, terms: Terms): String? {
     val userId = trackerAccount(auth) ?: return null
@@ -226,7 +229,7 @@ private suspend fun ApplicationCall.trackerSender(auth: AuthStore, terms: Terms)
         respond(HttpStatusCode.Forbidden, ErrorResponse("tracker_terms_required"))
         return null
     }
-    if (!terms.gate.agreed(userId, ConsentKind.TRACKER_SEND)) {
+    if (!terms.gate.trackerSendingInForce(userId)) {
         log.warn("PesaLog upload refused for {}: no current agreement to send", userId)
         respond(HttpStatusCode.Forbidden, ErrorResponse("tracker_send_required"))
         return null

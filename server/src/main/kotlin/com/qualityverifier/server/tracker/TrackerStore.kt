@@ -6,6 +6,7 @@ import com.qualityverifier.domain.MpesaCategory
 import com.qualityverifier.domain.MpesaDirection
 import com.qualityverifier.domain.MpesaType
 import com.qualityverifier.server.mpesa.CounterpartyCode
+import com.qualityverifier.text.TrackerConsentText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
@@ -276,13 +277,20 @@ private fun Connection.lockAccount(userId: String) {
     }
 }
 
-/** Whether the account's newest `tracker_send` row is an agreement, read under [lockAccount]. */
+/**
+ * Whether the account's newest `tracker_send` row is an agreement to a wording still in force
+ * (TrackerConsentText.SEND_VERSIONS_IN_FORCE, row 86), read under [lockAccount]: the rule the
+ * route applies (TermsGate.trackerSendingInForce), read again here so the two cannot differ.
+ */
 private fun Connection.sendingAgreed(userId: String): Boolean =
     prepareStatement(
-        "select action from consents where user_id = ?::uuid and kind = 'tracker_send' order by id desc limit 1"
+        "select action, version from consents where user_id = ?::uuid and kind = 'tracker_send' order by id desc limit 1"
     ).use { statement ->
         statement.setString(1, userId)
-        statement.executeQuery().use { rows -> rows.next() && rows.getString(1) == "agreed" }
+        statement.executeQuery().use { rows ->
+            rows.next() && rows.getString(1) == "agreed" &&
+                rows.getString(2) in TrackerConsentText.SEND_VERSIONS_IN_FORCE
+        }
     }
 
 private fun PreparedStatement.setNullableDecimal(index: Int, value: BigDecimal?) {

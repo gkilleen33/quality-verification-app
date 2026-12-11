@@ -141,6 +141,27 @@ class TermsGate(
     suspend fun agreed(userId: String, kind: ConsentKind): Boolean =
         recordsFor(userId)[kind]?.action == ConsentAction.AGREED
 
+    /**
+     * Whether [userId]'s newest `tracker_send` row is an agreement to a wording still in force
+     * ([TrackerConsentText.SEND_VERSIONS_IN_FORCE], row 86). Uploads and the status route's
+     * `send_agreed` ask this; [agreed] stays as it was for every other kind, Fundi Bora's
+     * M-Pesa questions included.
+     */
+    suspend fun trackerSendingInForce(userId: String): Boolean =
+        recordsFor(userId)[ConsentKind.TRACKER_SEND]?.let {
+            it.action == ConsentAction.AGREED && it.version in TrackerConsentText.SEND_VERSIONS_IN_FORCE
+        } == true
+
+    /**
+     * Whether [userId]'s newest `tracker_send` row is an agreement to an older wording, no
+     * longer in force (row 86): the phone is to ask the sending question again. False with no
+     * row, after a withdrawal, and once the person has agreed to the current wording.
+     */
+    suspend fun trackerSendingAskedAgain(userId: String): Boolean =
+        recordsFor(userId)[ConsentKind.TRACKER_SEND]?.let {
+            it.action == ConsentAction.AGREED && it.version !in TrackerConsentText.SEND_VERSIONS_IN_FORCE
+        } == true
+
     /** Whether any app's gate is on. Cached with the settings, so the common answer costs no query. */
     suspend fun anyGateOn(): Boolean = Audience.entries.any { settings.termsGateOn(it) }
 

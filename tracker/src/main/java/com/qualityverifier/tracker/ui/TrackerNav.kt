@@ -39,9 +39,13 @@ private object Routes {
     const val REGISTER_PASSWORD = "register-password"
     const val TERMS = "terms"
 
-    /** The two questions; [Question.id] first. `back` true returns to the screen that asked. */
-    const val CONSENT = "consent/{question}?back={back}"
-    fun consent(question: Question, back: Boolean = false) = "consent/${question.id}?back=$back"
+    /**
+     * The two questions; [Question.id] first. `back` true returns to the screen that asked.
+     * `again` true is the sending question asked again (row 86), answered once per wording.
+     */
+    const val CONSENT = "consent/{question}?back={back}&again={again}"
+    fun consent(question: Question, back: Boolean = false, again: Boolean = false) =
+        "consent/${question.id}?back=$back&again=$again"
 
     const val ACCESS = "access?back={back}"
     fun access(back: Boolean = false) = "access?back=$back"
@@ -94,24 +98,31 @@ fun TrackerNav() {
     }
 
     // Opening on home with a stored "agreed": ask again, and open the terms screen if PesaLog's
-    // terms changed since.
+    // terms changed since. Otherwise the sending question, if it is to be asked again (row 86).
+    // Offline, neither: the next opening that reaches the server asks.
     LaunchedEffect(Unit) {
-        if (start == Routes.HOME && container.terms.status()?.required == true) {
-            navController.navigate(Routes.TERMS) { popUpTo(0) { inclusive = true } }
+        if (start != Routes.HOME) return@LaunchedEffect
+        when {
+            container.terms.status()?.required == true ->
+                navController.navigate(Routes.TERMS) { popUpTo(0) { inclusive = true } }
+            runCatching { container.repository.asksSendingAgain() }.getOrDefault(false) ->
+                navController.navigate(Routes.consent(Question.SEND, again = true)) { popUpTo(0) { inclusive = true } }
         }
     }
 
     /**
      * After PesaLog's terms: the answers this account already gave on another phone are taken
      * from the server (only now, so nothing is read here before the terms are agreed here);
-     * then the first question if reading is off, access if it is off, else home. A new terms
-     * version leaves sending as it was: the upload refused meanwhile was a "later", not a no.
+     * then the first question if reading is off, the sending question if it is to be asked
+     * again (row 86), access if it is off, else home. A new terms version leaves sending as it
+     * was: the upload refused meanwhile was a "later", not a no.
      */
     fun afterTerms() {
         scope.launch {
-            runCatching { container.repository.adoptServerAnswers() }
+            val answers = runCatching { container.repository.adoptServerAnswers() }.getOrNull()
             val next = when {
                 !container.repository.switches.value.reading -> Routes.consent(Question.READ)
+                container.repository.asksSendingAgain(answers) -> Routes.consent(Question.SEND, again = true)
                 !ListenerAccess.isEnabled(context) -> Routes.access()
                 else -> Routes.HOME
             }
@@ -160,13 +171,20 @@ fun TrackerNav() {
                     type = NavType.BoolType
                     defaultValue = false
                 },
+                navArgument("again") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                },
             ),
         ) { entry ->
             val back = entry.arguments?.getBoolean("back") == true
+            val again = entry.arguments?.getBoolean("again") == true
             ConsentScreen(
                 first = Question.fromId(entry.arguments?.getString("question")),
                 labels = labels,
                 onDone = {
+                    // Answered, yes or "Not now": not asked again for this wording (row 86).
+                    if (again) container.repository.sendingAskedAgainAnswered()
                     when {
                         back -> navController.popBackStack()
                         container.repository.switches.value.reading && !ListenerAccess.isEnabled(context) ->

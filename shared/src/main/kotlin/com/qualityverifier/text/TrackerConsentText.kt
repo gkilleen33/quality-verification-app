@@ -49,6 +49,16 @@ object TrackerConsentText {
      */
     const val VERSION = "2026-12-11"
 
+    /**
+     * The versions of the sending question whose agreements still let a phone send (row 86;
+     * Nathan, 11 December 2026). The 2026-11 and 2026-11-24 wordings said the payments were for
+     * "academic research only"; DIL now uses them to improve ExpenseLog as well, so an
+     * agreement to either is still recorded, as what its person saw, but lets nothing be sent
+     * until the person agrees to the current wording. Reading has no such set: its wording
+     * changed only by the app's name, so an agreement to read of any version stands.
+     */
+    val SEND_VERSIONS_IN_FORCE: Set<String> = setOf(VERSION)
+
     /** The language stored in `consents.language`. */
     const val LANGUAGE = "en"
 

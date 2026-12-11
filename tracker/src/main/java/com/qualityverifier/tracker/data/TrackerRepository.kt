@@ -11,6 +11,7 @@ import com.qualityverifier.mpesa.NotificationMessage
 import com.qualityverifier.mpesa.TrackerIntake
 import com.qualityverifier.mpesa.TrackerReading
 import com.qualityverifier.mpesa.TrackerRecord
+import com.qualityverifier.text.TrackerConsentText
 import com.qualityverifier.text.sha256Hex
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +21,28 @@ import kotlinx.coroutines.sync.withLock
 
 /** A transaction with what the person said about it, and the network it came from. */
 data class TrackerEntry(val network: MobileMoneyNetwork, val entry: MpesaEntry)
+
+/**
+ * When ExpenseLog asks the sending question again (row 86; Nathan, 11 December 2026). The
+ * server holds this account's agreement to an older wording of it, which said "academic
+ * research only", and no longer lets the phone send under it. Asked only of a phone that is
+ * reading (sending is never asked without reading), with no withdrawal still to tell the
+ * server (the person stopped, and the server will hear), and once per wording: after "Not
+ * now" the person turns sending on from Settings, as anyone with sending off does.
+ */
+object SendingAskedAgain {
+    fun asks(
+        answers: QuestionAnswers,
+        switches: TrackerSwitches,
+        pendingWithdrawals: Set<String>,
+        askedFor: String?,
+        current: String = TrackerConsentText.VERSION,
+    ): Boolean = answers.sendAskedAgain &&
+        switches.reading &&
+        TrackerPreference.READ !in pendingWithdrawals &&
+        TrackerPreference.SEND !in pendingWithdrawals &&
+        askedFor != current
+}
 
 /** What storing one message came to. */
 enum class TakeOutcome {
@@ -155,6 +178,34 @@ class TrackerRepository(
         if (answers.sendAgreed && prefs.switches.value.reading && !prefs.sending) prefs.startSending()
         return answers
     }
+
+    /**
+     * Whether ExpenseLog asks the sending question again now (row 86), from the server's
+     * [answers]; null, when the server could not be reached, asks nothing, and the next
+     * opening that reaches it decides. When it asks, sending stops here at once, without a
+     * withdrawal: the older agreement stays on record, it is only no longer in force, and the
+     * server refuses uploads under it anyway. Records keep being read and kept meanwhile, and
+     * go with the next push after a yes, as anything kept while sending is off does.
+     */
+    fun asksSendingAgain(answers: QuestionAnswers?): Boolean {
+        val asks = answers != null && SendingAskedAgain.asks(
+            answers = answers,
+            switches = prefs.switches.value,
+            pendingWithdrawals = prefs.pendingWithdrawals,
+            askedFor = prefs.sendingAskedAgainFor,
+        )
+        if (asks && prefs.sending) prefs.stopSending(record = false)
+        return asks
+    }
+
+    /** [asksSendingAgain], asking the server first. */
+    suspend fun asksSendingAgain(): Boolean = asksSendingAgain(api.answers())
+
+    /**
+     * The person answered the sending question asked again, yes or "Not now": it is not asked
+     * again for this wording. A yes is recorded by [agreeToSending] as any yes is.
+     */
+    fun sendingAskedAgainAnswered() = prefs.sendingAskedAgain(TrackerConsentText.VERSION)
 
     /** Whether the account just signed in is one PesaLog can use. */
     suspend fun accountCheck(): AccountCheck = api.accountCheck()
