@@ -28,6 +28,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -46,6 +47,7 @@ import com.qualityverifier.ui.parts.StatusBox
 import com.qualityverifier.ui.parts.StatusKind
 import com.qualityverifier.ui.parts.Wordmark
 import com.qualityverifier.ui.parts.lineStyle
+import com.qualityverifier.ui.privacy.PrivacyPolicy
 import com.qualityverifier.ui.rememberAuthLabels
 import com.qualityverifier.ui.rememberKaguaLabels
 import com.qualityverifier.ui.rememberUpdateLabels
@@ -87,6 +89,9 @@ fun HomeScreen(
     var askingOwner by remember { mutableStateOf(false) }
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     val chrome = HomeChrome.of(shopMode)
+    val context = LocalContext.current
+    // The privacy policy row (row 77) found no browser: its address shows under it.
+    var policyAddressShown by rememberSaveable { mutableStateOf(false) }
 
     if (askingOwner) {
         OwnerPasswordDialog(
@@ -112,6 +117,14 @@ fun HomeScreen(
             },
             onSignOut = onSignOut,
             onAccountDeleted = onAccountDeleted,
+            // Kagua's own row (v0.7.2, row 77), passed in so Fundi Bora's menu gains nothing.
+            // It opens the page in the browser and closes the menu, as a row that opens a
+            // screen does; with no browser the menu stays, showing the address.
+            extraItems = listOf(
+                PrivacyPolicy.menuItem(words, policyAddressShown) {
+                    if (PrivacyPolicy.open(context)) menuOpen = false else policyAddressShown = true
+                },
+            ),
             // What the Profile screen said under "Account", and its version line.
             foot = {
                 Text(authLabels.humanReviewNotice, style = lineStyle, color = Parts.Muted)

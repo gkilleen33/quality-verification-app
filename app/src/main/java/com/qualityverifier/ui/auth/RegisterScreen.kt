@@ -49,7 +49,9 @@ import com.qualityverifier.domain.PhoneEntry
 import com.qualityverifier.ui.appContainer
 import com.qualityverifier.ui.location.LocationOptIn
 import com.qualityverifier.ui.phone.PhoneNumberField
+import com.qualityverifier.ui.privacy.PrivacyPolicyLink
 import com.qualityverifier.ui.rememberAuthLabels
+import com.qualityverifier.ui.rememberKaguaLabels
 
 /**
  * Creating an account, which needs an invite code.
@@ -274,6 +276,10 @@ fun RegisterScreen(onRegistered: () -> Unit, onSignIn: () -> Unit) {
         TextButton(onClick = onSignIn, modifier = Modifier.fillMaxWidth()) {
             Text(labels.goToSignIn)
         }
+
+        // The privacy policy, readable before an account exists (v0.7.2, row 77). Last on the
+        // screen, under both buttons, so a thumb going for either does not land on it.
+        PrivacyPolicyLink(rememberKaguaLabels().privacyPolicy)
     }
 }
 

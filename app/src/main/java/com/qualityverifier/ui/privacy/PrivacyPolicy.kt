@@ -1,0 +1,99 @@
+package com.qualityverifier.ui.privacy
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.util.Log
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import com.qualityverifier.text.KaguaScreenLabels
+import com.qualityverifier.ui.parts.SettingsMenuItem
+
+/**
+ * Kagua's privacy policy, shown inside the app (v0.7.2, release scope row 77).
+ *
+ * Google Play requires an app to show its privacy policy in the app as well as on its store
+ * page, and Kagua showed none. It is one published web page, opened in the phone's browser
+ * from two places: a link on the sign-up screen, so it can be read before an account
+ * exists, and a row in the Settings menu under Home's gear, for afterwards.
+ *
+ * A link and nothing more: no tick box, no terms page and no record that anyone read it.
+ * Fundi Bora is not touched; its terms page already carries its privacy text.
+ */
+object PrivacyPolicy {
+
+    /** The published page. Held here only, so the two links cannot come to differ. */
+    const val URL = "https://haddonnathan.github.io/dil-apps/kagua.html"
+
+    /**
+     * Opens the page in the phone's browser. False on a phone with no app that opens a web
+     * address, where the caller shows [URL] as text instead, to be read or copied.
+     */
+    fun open(context: Context): Boolean = opened {
+        // A new task, as the update prompt's link is: [context] is not always an activity.
+        context.startActivity(Intent(Intent.ACTION_VIEW, URL.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** [open] without Android, so a test can be the phone with no browser. */
+    internal fun opened(start: () -> Unit): Boolean = try {
+        start()
+        true
+    } catch (e: ActivityNotFoundException) {
+        Log.w(TAG, "No app can open $URL", e)
+        false
+    }
+
+    /**
+     * The Settings menu's row. [addressShown] once a tap has found no browser: the address
+     * is then the line under the label, and the menu stays open so it can be read.
+     */
+    fun menuItem(words: KaguaScreenLabels, addressShown: Boolean, onClick: () -> Unit) = SettingsMenuItem(
+        label = words.privacyPolicy,
+        line = URL.takeIf { addressShown },
+        onClick = onClick,
+    )
+
+    private const val TAG = "PrivacyPolicy"
+}
+
+/**
+ * "Privacy policy" as a link, for the sign-up screen. On a phone with no browser a tap
+ * shows the address under it, which can be selected and copied.
+ */
+@Composable
+fun PrivacyPolicyLink(label: String, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    var addressShown by rememberSaveable { mutableStateOf(false) }
+    Column(modifier) {
+        TextButton(
+            onClick = { addressShown = !PrivacyPolicy.open(context) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text(label) }
+        if (addressShown) {
+            SelectionContainer {
+                Text(
+                    PrivacyPolicy.URL,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}

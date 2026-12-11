@@ -75,6 +75,8 @@ data class KaguaScreenLabels(
     val off: String,
     val signOut: String,
     val deleteAccount: String,
+    /** The link to the published privacy policy (v0.7.2, row 77): here and on the sign-up screen. */
+    val privacyPolicy: String,
     val close: String,
     private val versionFormat: String,
 ) {
@@ -151,6 +153,7 @@ data class KaguaScreenLabels(
             off = "Off",
             signOut = "Sign out",
             deleteAccount = "Delete my account",
+            privacyPolicy = "Privacy policy",
             close = "Close the menu",
             versionFormat = "Version {version}",
         )
@@ -214,6 +217,8 @@ data class KaguaScreenLabels(
             off = "Imezimwa",
             signOut = "Toka",
             deleteAccount = "Futa akaunti yangu",
+            // Written for v0.7.2 (row 77); not yet reviewed by a Kiswahili speaker either.
+            privacyPolicy = "Sera ya faragha",
             close = "Funga menyu",
             versionFormat = "Toleo {version}",
         )
