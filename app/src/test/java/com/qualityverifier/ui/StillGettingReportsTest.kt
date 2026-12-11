@@ -58,6 +58,7 @@ class StillGettingReportsTest {
     @Test
     fun `row 81 - My reports draws the line, or the red box, above the list and above the empty card`() {
         // One block draws both, and each branch of the screen calls it under the title.
+        assertTrue("My reports has no first-download block", reports.contains("val firstDownload:"))
         val block = reports.substringAfter("val firstDownload:").substringBefore("if (sessions.isEmpty())")
         assertTrue(block.contains("StatusBox(StatusKind.FAILURE"))
         assertTrue(block.contains("StillGettingLine(words.gettingReports)"))

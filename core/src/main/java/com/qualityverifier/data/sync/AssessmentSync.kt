@@ -82,7 +82,17 @@ class AssessmentSync(
          * over on purpose (dismissed here, or of a kind this build does not know).
          */
         val missed: Int = 0,
+        /**
+         * Those of [missed] that this run of the app had not missed before. A first download
+         * is cut short by these alone (row 81): an assessment the server fails to hand over
+         * on the retry as well is one it cannot serve, not a lost signal, and waiting on it
+         * would keep "can't reach the server" on Home for good on a phone that is online.
+         */
+        val newlyMissed: Int = 0,
     )
+
+    /** Assessments a sync of this run of the app could not fetch, by id. See [Result.newlyMissed]. */
+    private val missedBefore = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     private val _status = MutableStateFlow(SyncStatus())
 
@@ -194,7 +204,9 @@ class AssessmentSync(
         // a download that did not finish: the signal went part-way. Said as a failed pull, so
         // Home shows "can't reach the server" with its "Try again" rather than a short list
         // and nothing else (row 81). On an ordinary sync it is as before: fetched next time.
-        val cutShort = firstDownload && result.reachedServer && result.missed > 0
+        // Only for assessments not missed before: one that fails on the retry too does not
+        // hold the download open.
+        val cutShort = firstDownload && result.reachedServer && result.newlyMissed > 0
         val failed = result.failed + listOfNotNull(SyncStep.PULL.takeIf { !result.reachedServer || cutShort })
         // The pieces on the phone are the server's as of any sync that reached it, even one
         // where a single row was refused.
@@ -277,6 +289,7 @@ class AssessmentSync(
         val dismissed = sessions.dismissedSessions()
         var fetched = 0
         var missed = 0
+        var newlyMissed = 0
         for (summary in remote) {
             // Before each assessment, so a clear waits for one request at most, not the list.
             stopIfAsked()
@@ -299,8 +312,12 @@ class AssessmentSync(
             val detail = client.session(summary.id)
             if (detail == null) {
                 missed++
+                // The first time this run of the app has missed it. One the server will not
+                // hand over twice running is not a lost signal: see [Result.newlyMissed].
+                if (missedBefore.add(summary.id)) newlyMissed++
                 continue
             }
+            missedBefore.remove(summary.id)
             val itemType = ItemType.fromId(detail.session.itemTypeId)
             if (itemType == null) {
                 // A protocol this build does not know about — an older app against a newer
@@ -363,7 +380,7 @@ class AssessmentSync(
         }
         Result(
             fetched, deletes, reachedServer = true, reviews = reviews, names = names, rosterWrites = rosterWrites,
-            failed = pushed.failed, missed = missed,
+            failed = pushed.failed, missed = missed, newlyMissed = newlyMissed,
         )
     }
 

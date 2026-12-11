@@ -262,6 +262,28 @@ class FirstDownloadTest {
     }
 
     @Test
+    fun `row 81 - an assessment the server can never hand over does not keep the red box up for good`() = runTest {
+        // Not a lost signal: the phone is online, and this one assessment fails every time.
+        // The first miss is treated as a download cut short; the retry's is not.
+        listAnswer = { MockResponse().setResponseCode(200).setBody("""{"sessions":[$SESSION_JSON]}""") }
+        detailAnswer = { MockResponse().setResponseCode(500) }
+        val app = App(TokensOnPhone())
+        app.signIn()
+
+        app.sync.run()
+        assertTrue(app.sync.firstDownloadPending.value)
+        assertTrue(SyncStep.PULL in app.sync.status.value.failed)
+
+        // "Try again": the same assessment fails again.
+        val again = app.sync.run()
+
+        assertEquals(1, again.missed)
+        assertEquals(0, again.newlyMissed)
+        assertFalse("the first download never ends", app.sync.firstDownloadPending.value)
+        assertTrue("can't reach the server, on a phone that can", app.sync.status.value.failed.isEmpty())
+    }
+
+    @Test
     fun `row 81 - on an ordinary sync an assessment the server will not hand over is not a failed sync`() = runTest {
         // As before v0.7.2: it is fetched next time, and no red box shows for it.
         listAnswer = { MockResponse().setResponseCode(200).setBody("""{"sessions":[$SESSION_JSON]}""") }
