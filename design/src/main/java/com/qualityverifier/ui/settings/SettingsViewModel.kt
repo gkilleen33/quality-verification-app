@@ -104,7 +104,9 @@ class SettingsViewModel(
 
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                SettingsViewModel(container.account::changePassword, container.account::deleteAccount)
+                // The container's own deleteAccount, not the account call alone: it also notes
+                // that the phone's copy is owed a clear once the server confirms (row 76).
+                SettingsViewModel(container.account::changePassword, container::deleteAccount)
             }
         }
     }

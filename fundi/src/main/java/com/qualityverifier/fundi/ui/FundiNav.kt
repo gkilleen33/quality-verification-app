@@ -5,7 +5,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -15,6 +19,7 @@ import androidx.navigation.navArgument
 import com.qualityverifier.domain.ItemType
 import com.qualityverifier.domain.UpdatePrompt
 import com.qualityverifier.data.reports.ReportTarget
+import com.qualityverifier.fundi.reports.ReportFiles
 import com.qualityverifier.fundi.reports.SendReportScreen
 import com.qualityverifier.fundi.reports.SendReportViewModel
 import com.qualityverifier.fundi.ui.assess.AssessScreen
@@ -53,6 +58,8 @@ import com.qualityverifier.text.FundiLabels
 import com.qualityverifier.text.UpdateLabels
 import com.qualityverifier.ui.settings.SettingsScreen
 import com.qualityverifier.ui.update.UpdateRequiredScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 private object Routes {
@@ -193,9 +200,9 @@ fun FundiNav() {
 
     // Signing out and deleting the account end in the same place, as in Kagua: a deleted
     // account whose tokens were left on the handset would look signed in until the next
-    // request was refused. They differ only in the push: a sign-out sends the maker's
+    // request was refused. They differ in the push: a sign-out sends the maker's
     // unsent names, roster and worker sets first, in the background; a deleted account
-    // sends nothing (see AppContainer.signOut).
+    // sends nothing (see AppContainer.signOut). And in what stays: see accountDeleted below.
     val leave = { pushPendingWork: Boolean ->
         container.signOut(pushPendingWork)
         navController.navigate(Routes.SIGN_IN) {
@@ -207,7 +214,22 @@ fun FundiNav() {
         }
     }
     val signOut = { leave(true) }
-    val accountDeleted = { leave(false) }
+    // A deleted account takes the phone's copy with it (v0.7.2, row 76): the report PDFs,
+    // then every piece, message, photo and worker, then the tokens, and only then the
+    // screens. The PDFs go from here because :core cannot see ReportFiles; the rest is the
+    // container's, off this thread and whatever becomes of this screen. Kept as saved state,
+    // not a coroutine started here, so a rotation part-way still ends on sign-in.
+    val appContext = LocalContext.current.applicationContext
+    var deletedAccount by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(deletedAccount) {
+        if (deletedAccount) {
+            withContext(Dispatchers.IO) { ReportFiles.clear(appContext) }
+            container.clearAfterAccountDeleted()
+            leave(false)
+            deletedAccount = false
+        }
+    }
+    val accountDeleted = { deletedAccount = true }
 
     // Any request the server refuses with 403 terms_required opens the terms screen on top
     // of the screen that made it, where the turn waits for Retry. Single top, so several

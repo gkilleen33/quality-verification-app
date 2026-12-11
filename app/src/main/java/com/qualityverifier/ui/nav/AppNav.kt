@@ -7,7 +7,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -124,9 +127,9 @@ fun AppNav() {
 
     // Signing out and deleting the account end in the same place, so they share one path:
     // a deleted account whose tokens were left on the handset would look signed in until
-    // the next request was refused. They differ only in the push: a sign-out sends the
+    // the next request was refused. They differ in the push: a sign-out sends the
     // account's unsent work first, in the background; a deleted account sends nothing
-    // (see AppContainer.signOut).
+    // (see AppContainer.signOut). And in what stays: see accountDeleted below.
     val leave = { pushPendingWork: Boolean ->
         container.signOut(pushPendingWork)
         navController.navigate(Routes.WELCOME) {
@@ -138,7 +141,19 @@ fun AppNav() {
         }
     }
     val signOut = { leave(true) }
-    val accountDeleted = { leave(false) }
+    // A deleted account takes the phone's copy with it (v0.7.2, row 76): every assessment,
+    // message and photo goes, then the tokens, and only then the screens. The clear runs in
+    // the container, off this thread and whatever becomes of this screen. Kept as saved
+    // state, not a coroutine started here, so a rotation part-way still ends on Welcome.
+    var deletedAccount by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(deletedAccount) {
+        if (deletedAccount) {
+            container.clearAfterAccountDeleted()
+            leave(false)
+            deletedAccount = false
+        }
+    }
+    val accountDeleted = { deletedAccount = true }
 
     // A shop's tablet (row 12). Every end of a customer's assessment brings back an empty
     // start screen with nothing behind it, which also closes the owner's controls. The first

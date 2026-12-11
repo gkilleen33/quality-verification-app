@@ -78,10 +78,13 @@ fun SettingsScreen(
 ) {
     val viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(container))
 
-    val busy by viewModel.busy.collectAsState()
+    val requestBusy by viewModel.busy.collectAsState()
     val message by viewModel.message.collectAsState()
     val changed by viewModel.passwordChanged.collectAsState()
     val deleted by viewModel.accountDeleted.collectAsState()
+    // Busy until the app leaves for its first screen (row 76): once the server confirms, the
+    // phone's copy is cleared before the tokens go, and nothing here may be pressed meanwhile.
+    val busy = requestBusy || deleted
 
     var current by remember { mutableStateOf("") }
     var next by remember { mutableStateOf("") }

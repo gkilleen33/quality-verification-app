@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Brings the phone's copy of the assessments up to date with the server's.
@@ -95,7 +96,44 @@ class AssessmentSync(
 
     private val runLock = Mutex()
 
+    /**
+     * Runs [block] while no sync is running, and lets none start until it returns (v0.7.2,
+     * row 76). The clear after an account is deleted runs in here: a sync that wrote an
+     * assessment or a photo during the clear, or after it, would put back what the person
+     * had just deleted.
+     *
+     * The lock is what guarantees it: [block] starts only once the running sync has left,
+     * and a sync that asks meanwhile waits. The flag is what makes the wait short: the
+     * running sync stops at its next step, before it asks the server for anything more or
+     * writes anything more, and one waiting for the lock stops as soon as it gets it.
+     *
+     * @param afterAsking run once the flag is up and before waiting for the lock. The
+     *   container cancels the requests in flight here, so the running sync is not left
+     *   waiting on a photo; after the flag, so the sync cannot start another behind it.
+     */
+    suspend fun <T> stoppedWhile(afterAsking: () -> Unit = {}, block: suspend () -> T): T {
+        stopAsked.incrementAndGet()
+        try {
+            afterAsking()
+            return runLock.withLock { block() }
+        } finally {
+            stopAsked.decrementAndGet()
+        }
+    }
+
+    private val stopAsked = AtomicInteger(0)
+
+    /**
+     * Ends this sync if [stoppedWhile] is waiting for it. As a cancellation, which every
+     * caller already treats as "not a failure": the status keeps what the last finished
+     * sync left, and no screen says the sync failed.
+     */
+    private fun stopIfAsked() {
+        if (stopAsked.get() > 0) throw CancellationException("Sync stopped: the phone's copy is being cleared")
+    }
+
     private suspend fun runOnce(): Result {
+        stopIfAsked()
         val result = try {
             pushAndPull()
         } catch (e: CancellationException) {
@@ -133,6 +171,7 @@ class AssessmentSync(
         // answer is better than assuming either way.
         // The account's own number comes with it (row 52), for the studio form; a server
         // before v0.7.0 sends none, and the copy from sign-in is kept.
+        stopIfAsked()
         client.profileFlags()?.let { flags ->
             tokens.setTester(flags.isTester)
             // A shop's tablet (row 12), on the same footing: the sign-in answer set it, and
@@ -142,7 +181,9 @@ class AssessmentSync(
         }
 
         // The roster comes down before the sessions that refer to it.
+        stopIfAsked()
         if (rosterEnabled) client.workers()?.let { roster ->
+            stopIfAsked()
             workers.mergeFromServer(
                 roster.map {
                     ServerWorker(
@@ -156,12 +197,15 @@ class AssessmentSync(
             )
         }
         // The studio list too, with the server's word on which are linked.
+        stopIfAsked()
         if (rosterEnabled) client.studios()?.let { list ->
+            stopIfAsked()
             studios.mergeFromServer(
                 list.map { ServerStudio(it.id, it.name, it.phone, it.archivedAt, it.linked) },
             )
         }
 
+        stopIfAsked()
         val remote = client.sessions()
             ?: return@withContext Result(
                 0, deletes, reachedServer = false, reviews = reviews, names = names, rosterWrites = rosterWrites,
@@ -174,6 +218,8 @@ class AssessmentSync(
         val dismissed = sessions.dismissedSessions()
         var fetched = 0
         for (summary in remote) {
+            // Before each assessment, so a clear waits for one request at most, not the list.
+            stopIfAsked()
             if (summary.id in dismissed) continue
             // A piece's stage (V44, row 55) changes without its assessments changing, so it is
             // read from every summary, not only from the ones fetched below. Kept only when
@@ -219,6 +265,7 @@ class AssessmentSync(
                 )
             }
 
+            stopIfAsked()
             sessions.writeSynced(
                 SyncedSession(
                     id = detail.session.id,
@@ -286,6 +333,7 @@ class AssessmentSync(
         val failed = mutableListOf<SyncStep>()
         suspend fun step(which: SyncStep, block: suspend () -> Pair<Int, Boolean>): Int =
             try {
+                stopIfAsked()
                 val (sent, allSent) = block()
                 if (!allSent) failed += which
                 sent
@@ -441,11 +489,13 @@ class AssessmentSync(
      * is the part somebody acts on.
      */
     private suspend fun fetchPhoto(sessionId: String, sha256: String): String? {
+        stopIfAsked()
         val bytes = client.blob(sha256)
         if (bytes == null) {
             Log.w(TAG, "Could not fetch a photo for $sessionId")
             return null
         }
+        stopIfAsked()
         val file = runCatching { images.newImageFile(sessionId) }.getOrNull() ?: return null
         return runCatching {
             file.writeBytes(bytes)

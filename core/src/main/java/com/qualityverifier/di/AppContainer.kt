@@ -5,6 +5,7 @@ import android.os.Build
 import android.util.Log
 import androidx.room.Room
 import com.qualityverifier.data.auth.AuthClient
+import com.qualityverifier.data.auth.DeletedAccountClear
 import com.qualityverifier.data.auth.EncryptedPrefsTokenStore
 import com.qualityverifier.data.auth.HeldTokenStore
 import com.qualityverifier.data.auth.LocalAccountGuard
@@ -479,6 +480,43 @@ class AppContainer(
 
     /** The latest push at sign-out, which the next sign-in waits for. */
     @Volatile private var signOutPush: Job? = null
+
+    /**
+     * What this phone does when its account is deleted (v0.7.2, row 76): it runs
+     * [localAccount]'s clear, the one a different account signing in runs, so the two always
+     * clear the same things. Declared down here because it needs [background].
+     *
+     * A clear the last run owed and did not finish is finished now, before any screen exists:
+     * the tokens go on this thread, so the app opens signed out, and the clear follows in
+     * [background].
+     */
+    private val deletedAccount = DeletedAccountClear(
+        guard = localAccount,
+        deleteAccount = account::deleteAccount,
+        whileSyncStopped = { block ->
+            // Nothing in flight is worth its answer once the account is gone, and a sync
+            // waiting on a photo would hold the clear until it arrived.
+            assessmentSync.stoppedWhile(afterAsking = { httpClient.dispatcher.cancelAll() }, block = block)
+        },
+        removeTokens = { tokenProvider.signOut() },
+        scope = background,
+    ).also { it.finishOwed() }
+
+    /**
+     * "Delete my account" for both settings screens: `DELETE /v1/account`, and on success
+     * the note that this phone's copy is owed a clear. False when the server did not confirm,
+     * and then nothing on the phone changes.
+     */
+    suspend fun deleteAccount(): Boolean = deletedAccount.deleteOnServer()
+
+    /**
+     * Clears the phone after the server has deleted its account (row 76): every Room table
+     * and every photo, then whose they were, then the tokens. Suspends until all of it is
+     * done, on [background]'s threads, so the caller may be on the main thread. Each app's
+     * navigation calls it before it leaves for the first screen; [signOut] after it finds
+     * nothing left to do.
+     */
+    suspend fun clearAfterAccountDeleted() = deletedAccount.clearPhone()
 
     /**
      * Its own calls time out, unlike [httpClient]'s, which wait minutes for Claude.
