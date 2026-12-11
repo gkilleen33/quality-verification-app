@@ -75,14 +75,27 @@ fun rememberAssessmentLocationAnswer(
  *
  * Neither chip is selected until the maker chooses, even though the stored switch defaults
  * to on: an answer nobody gave is not consent.
+ *
+ * @param askAndroid false on the workshop page (v0.7.2, row 78), where a yes is stored and
+ *   the page asks Android when the maker taps Next, then moves on by itself. Asked from the
+ *   chip, Android's box arrived over the page as Next was tapped and took the tap. The
+ *   answer is stored the same way either way.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AssessmentLocationQuestion(labels: FundiLabels, preference: LocationPreference) {
+fun AssessmentLocationQuestion(labels: FundiLabels, preference: LocationPreference, askAndroid: Boolean = true) {
     var answer by remember {
         mutableStateOf(if (preference.answered) preference.records else null)
     }
-    val onAnswer = rememberAssessmentLocationAnswer(preference) { answer = it }
+    val answerAndAsk = rememberAssessmentLocationAnswer(preference) { answer = it }
+    val onAnswer: (Boolean) -> Unit = if (askAndroid) {
+        answerAndAsk
+    } else {
+        { yes ->
+            preference.answer(yes)
+            answer = yes
+        }
+    }
 
     Text(labels.assessLocationQuestion, style = MaterialTheme.typography.titleSmall)
     Text(

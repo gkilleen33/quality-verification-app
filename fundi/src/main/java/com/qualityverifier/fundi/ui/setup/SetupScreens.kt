@@ -1,9 +1,5 @@
 package com.qualityverifier.fundi.ui.setup
 
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -31,7 +27,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -43,7 +38,6 @@ import com.qualityverifier.domain.Workshop
 import com.qualityverifier.fundi.ui.location.AssessmentLocationQuestion
 import com.qualityverifier.text.FundiLabels
 import com.qualityverifier.ui.plan.WorkingText
-import androidx.core.content.ContextCompat
 import kotlin.math.roundToInt
 
 /**
@@ -69,6 +63,8 @@ fun WorkshopScreen(
     onPermission: (Boolean) -> Unit = {},
     /** Where the answer to the per-assessment question goes. Null leaves it out. */
     assessLocation: LocationPreference? = null,
+    // The page's one request to Android, and how Next and Skip leave around its box (row 78).
+    leave: WorkshopLeave = rememberWorkshopLeave(shop, assessLocation, onPermission, onLocate, onNext, onSkip),
 ) = SetupScaffold(
     title = labels.setupWorkshopTitle,
     blurb = labels.setupWorkshopBlurb,
@@ -76,9 +72,11 @@ fun WorkshopScreen(
     // Every field optional, so Next is never disabled. A maker who will not say how many
     // pieces a month they finish should still reach the coaching.
     primaryEnabled = true,
-    onPrimary = onNext,
+    // One tap, also when Android has still to be asked: the page asks, and moves on by
+    // itself when Android answers (row 78).
+    onPrimary = { leave.tap(WorkshopExit.NEXT) },
     secondary = labels.setupSkip,
-    onSecondary = onSkip,
+    onSecondary = { leave.tap(WorkshopExit.SKIP) },
 ) {
     OutlinedTextField(
         value = workshop.worksAt.orEmpty(),
@@ -109,13 +107,15 @@ fun WorkshopScreen(
     CountField(labels.setupPiecesPerMonth, workshop.piecesPerMonth) { v ->
         onChange { it.copy(piecesPerMonth = v) }
     }
-    ShopLocationSection(labels, shop, onAtShop, onConsent, onLocate, onPermission)
+    ShopLocationSection(labels, shop, onAtShop, onConsent, askForPoint = leave::shopAsks)
     // Its own question, after the shop's and not folded into it. The shop question is
     // asked only of a maker standing in the shop, and is about one point; this one is
     // about every assessment, wherever it is made, and is asked of everybody.
     if (assessLocation != null) {
         Spacer(Modifier.height(8.dp))
-        AssessmentLocationQuestion(labels, assessLocation)
+        // The chip stores the answer and Next asks Android (row 78): this is the last
+        // question above Next, and a box raised from the chip arrived as Next was tapped.
+        AssessmentLocationQuestion(labels, assessLocation, askAndroid = false)
     }
 }
 
@@ -126,6 +126,10 @@ fun WorkshopScreen(
  * home would be stored as their shop, with an accuracy figure that makes it look right.
  * And the permission prompt only appears after they have said yes on our screen, so
  * Android's dialog is never the first they hear of it.
+ *
+ * [askForPoint] takes the point, asking Android first on a phone that has not given the
+ * permission. The request is the page's ([WorkshopLeave.shopAsks]), not this section's, so
+ * the page knows a box is up when Next is tapped (row 78).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -134,31 +138,8 @@ private fun ShopLocationSection(
     shop: SetupViewModel.ShopLocation,
     onAtShop: (Boolean) -> Unit,
     onConsent: (Boolean) -> Unit,
-    onLocate: () -> Unit,
-    onPermission: (Boolean) -> Unit,
+    askForPoint: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val request = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { results -> onPermission(results.values.any { it }) }
-
-    fun startLocating() {
-        val granted = listOf(
-            Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.ACCESS_COARSE_LOCATION,
-        ).any { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
-        if (granted) {
-            onLocate()
-        } else {
-            request.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                ),
-            )
-        }
-    }
-
     Spacer(Modifier.height(8.dp))
     Text(labels.setupAtShopQuestion, style = MaterialTheme.typography.titleSmall)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -181,7 +162,7 @@ private fun ShopLocationSection(
             selected = shop.consent == true,
             onClick = {
                 onConsent(true)
-                startLocating()
+                askForPoint()
             },
             label = { Text(labels.setupGpsYes) },
         )
@@ -214,7 +195,7 @@ private fun ShopLocationSection(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error,
             )
-            TextButton(onClick = { startLocating() }) { Text(labels.setupLocateRetry) }
+            TextButton(onClick = askForPoint) { Text(labels.setupLocateRetry) }
         }
     }
 }
