@@ -154,6 +154,16 @@ fun AppNav() {
         }
     }
     val accountDeleted = { deletedAccount = true }
+    // The last run was killed between the server's answer and the end of that clear. The
+    // container finished it at this start and signed out, but Android restores the screens
+    // it saved, which were the deleted account's. Once, the first time this is drawn: open
+    // on Welcome instead, unless a signed-out screen is already showing.
+    LaunchedEffect(Unit) {
+        if (container.takeDeletedAccountAtStart()) {
+            val here = navController.currentDestination?.route
+            if (here != Routes.WELCOME && here != Routes.SIGN_IN && here != Routes.REGISTER) leave(false)
+        }
+    }
 
     // A shop's tablet (row 12). Every end of a customer's assessment brings back an empty
     // start screen with nothing behind it, which also closes the owner's controls. The first

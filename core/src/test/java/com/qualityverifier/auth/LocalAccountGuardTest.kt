@@ -106,12 +106,18 @@ class LocalAccountGuardTest {
             owedWhenCleared = owner.clearOwed()
         }
 
-        guard.clearNow()
+        guard.clearForDeletedAccount()
 
         assertEquals(1, owner.clears)
         // Owed before the clear starts, so a process killed during it clears again at its
-        // next start; forgotten only once it is done.
+        // next start. Still owed after it, while the tokens go: a process killed there must
+        // not open signed in to the deleted account.
         assertTrue(owedWhenCleared)
+        assertTrue(owner.clearOwed())
+        assertEquals(MAKER_A, owner.userId())
+
+        guard.forgetDeletedAccount()
+
         assertFalse(owner.clearOwed())
         assertNull(owner.userId())
     }
@@ -121,7 +127,7 @@ class LocalAccountGuardTest {
         // The server confirmed, the clear began, and the process died part-way: the record
         // on disk still says a clear is owed and names the deleted account.
         val owner = FakeOwner(recorded = MAKER_A)
-        runCatching { LocalAccountGuard(owner) { error("killed part-way") }.clearNow() }
+        runCatching { LocalAccountGuard(owner) { error("killed part-way") }.clearForDeletedAccount() }
         assertTrue(owner.clearOwed())
         assertEquals(MAKER_A, owner.userId())
 
@@ -172,7 +178,8 @@ class LocalAccountGuardTest {
     fun `row 76 - nobody recorded after a deleted account, so the next sign-in clears nothing`() {
         val owner = FakeOwner(recorded = MAKER_A)
         val guard = LocalAccountGuard(owner) { owner.clears++ }
-        guard.clearNow()
+        guard.clearForDeletedAccount()
+        guard.forgetDeletedAccount()
 
         assertFalse(guard.beforeSigningIn(MAKER_B))
 

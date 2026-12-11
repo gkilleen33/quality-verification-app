@@ -62,6 +62,7 @@ class DeletedAccountClearTest {
         @Volatile var signedIn = true
         @Volatile var clearedOn: String? = null
         @Volatile var signedInWhenCleared: Boolean? = null
+        @Volatile var owedWhenTokensWent: Boolean? = null
 
         val guard = LocalAccountGuard(owner) {
             clearedOn = Thread.currentThread().name
@@ -81,6 +82,7 @@ class DeletedAccountClearTest {
                 events += "sync may run"
             },
             removeTokens = {
+                owedWhenTokensWent = owner.clearOwed()
                 signedIn = false
                 events += "tokens removed"
             },
@@ -135,6 +137,57 @@ class DeletedAccountClearTest {
         assertEquals("the tokens were still there during the clear", true, phone.signedInWhenCleared)
         // The tokens go inside the stop, so a sync let run afterwards has none to ask with.
         assertEquals(listOf("sync stopped", "cleared", "tokens removed", "sync may run"), phone.events)
+    }
+
+    @Test
+    fun `row 76 - the clear is still owed while the tokens go, and settled only after`() = runBlocking {
+        // A process killed after the clear and before the tokens have gone must find the
+        // clear owed at its next start, which signs it out; otherwise it would open on Home,
+        // signed in to an account that no longer exists.
+        val phone = Phone()
+
+        phone.deleted.clearPhone()
+
+        assertEquals(true, phone.owedWhenTokensWent)
+        assertFalse(phone.owner.clearOwed())
+        assertNull(phone.owner.userId())
+    }
+
+    @Test
+    fun `row 76 - the app's own files go after the container's clear and before the tokens`() = runBlocking {
+        // Fundi Bora's report PDFs, which the container cannot see. Inside the stop, so a
+        // download that was under way has been cancelled and cannot write one behind it.
+        val phone = Phone()
+        val reports = folder.newFolder("reports")
+        val pdf = File(reports, "fundi-bora-report-2ff77920.pdf").apply { writeText("%PDF") }
+        var ranOn: String? = null
+
+        phone.deleted.clearPhone(
+            alsoClear = {
+                ranOn = Thread.currentThread().name
+                reports.listFiles()?.forEach { it.delete() }
+                phone.events += "reports cleared"
+            },
+        )
+
+        assertFalse("the report PDF is left", pdf.exists())
+        assertTrue("ran on $ranOn", ranOn.orEmpty().startsWith(CLEAR_THREAD))
+        assertEquals(
+            listOf("sync stopped", "cleared", "reports cleared", "tokens removed", "sync may run"),
+            phone.events,
+        )
+    }
+
+    @Test
+    fun `row 76 - the app's own files still go when the container's clear fails`() = runBlocking {
+        val phone = Phone(clearFails = true)
+        var reportsCleared = false
+
+        phone.deleted.clearPhone(alsoClear = { reportsCleared = true })
+
+        assertTrue(reportsCleared)
+        assertFalse(phone.signedIn)
+        assertTrue(phone.owner.clearOwed())
     }
 
     @Test
@@ -193,6 +246,10 @@ class DeletedAccountClearTest {
         assertTrue(phone.deleted.finishOwed())
         // On the caller's thread, before any screen is built, so the app opens signed out.
         assertFalse(phone.signedIn)
+        // And the navigation is told, once, not to show the screens Android saved for the
+        // deleted account.
+        assertTrue(phone.deleted.takeLeftAtStart())
+        assertFalse(phone.deleted.takeLeftAtStart())
 
         background.coroutineContext.job.children.toList().joinAll()
         assertTrue(phone.rows.isEmpty())
@@ -209,6 +266,7 @@ class DeletedAccountClearTest {
         val photos = phone.photograph()
 
         assertFalse(phone.deleted.finishOwed())
+        assertFalse("restored screens are the signed-in account's own", phone.deleted.takeLeftAtStart())
 
         background.coroutineContext.job.children.toList().joinAll()
         assertTrue(phone.signedIn)

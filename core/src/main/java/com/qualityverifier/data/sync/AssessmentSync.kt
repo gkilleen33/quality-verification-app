@@ -20,6 +20,7 @@ import com.qualityverifier.domain.WorkerSlot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -104,18 +105,29 @@ class AssessmentSync(
      *
      * The lock is what guarantees it: [block] starts only once the running sync has left,
      * and a sync that asks meanwhile waits. The flag is what makes the wait short: the
-     * running sync stops at its next step, before it asks the server for anything more or
-     * writes anything more, and one waiting for the lock stops as soon as it gets it.
+     * running sync stops at its next step, before it writes anything more, and one waiting
+     * for the lock stops as soon as it gets it.
      *
-     * @param afterAsking run once the flag is up and before waiting for the lock. The
-     *   container cancels the requests in flight here, so the running sync is not left
-     *   waiting on a photo; after the flag, so the sync cannot start another behind it.
+     * @param whileWaiting run once the flag is up, and again every [STOP_POLL_MILLIS] until
+     *   the lock is free. The container cancels the requests in flight here, so the running
+     *   sync is not left waiting on a photo. More than once, because the sync may have
+     *   passed its last check and started one more request just after the first cancel.
      */
-    suspend fun <T> stoppedWhile(afterAsking: () -> Unit = {}, block: suspend () -> T): T {
+    suspend fun <T> stoppedWhile(whileWaiting: () -> Unit = {}, block: suspend () -> T): T {
         stopAsked.incrementAndGet()
         try {
-            afterAsking()
-            return runLock.withLock { block() }
+            whileWaiting()
+            // Polled rather than queued for, so there is a moment to cancel again in. A
+            // sync queued ahead gets the lock first, finds the flag up and leaves at once.
+            while (!runLock.tryLock()) {
+                delay(STOP_POLL_MILLIS)
+                whileWaiting()
+            }
+            try {
+                return block()
+            } finally {
+                runLock.unlock()
+            }
         } finally {
             stopAsked.decrementAndGet()
         }
@@ -505,6 +517,9 @@ class AssessmentSync(
 
     private companion object {
         const val TAG = "AssessmentSync"
+
+        /** How often [stoppedWhile] looks for the lock, and cancels again, while a sync holds it. */
+        const val STOP_POLL_MILLIS = 50L
     }
 }
 

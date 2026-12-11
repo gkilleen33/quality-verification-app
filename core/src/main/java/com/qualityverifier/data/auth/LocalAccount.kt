@@ -2,6 +2,7 @@ package com.qualityverifier.data.auth
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.SharedPreferences
 
 /**
  * Which account the phone's local data belongs to.
@@ -34,10 +35,12 @@ interface LocalAccountOwner {
  * which keeps the previous account's data for the next one: the one failure this exists
  * to prevent.
  */
-class PrefsLocalAccountOwner(context: Context) : LocalAccountOwner {
+class PrefsLocalAccountOwner(private val prefs: SharedPreferences) : LocalAccountOwner {
 
-    private val prefs = context.applicationContext
-        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    // The app's constructor. The one taking the prefs directly lets plain JVM tests run.
+    constructor(context: Context) : this(
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+    )
 
     override fun userId(): String? = prefs.getString(KEY_USER, null)?.takeIf { it.isNotBlank() }
 
@@ -105,8 +108,8 @@ class LocalAccountGuard(
      *
      * A clear still owed to a deleted account (row 76) is done here too, whoever signs in:
      * the one at the start of the app failed, or has not run because the app was not
-     * restarted. One at a time with [clearNow] and [finishOwedClear], so a sign-in during
-     * either waits for it and cannot have its own first sync cleared behind it.
+     * restarted. One at a time with [clearForDeletedAccount] and [finishOwedClear], so a
+     * sign-in during either waits for it and cannot have its own first sync cleared behind it.
      */
     @Synchronized
     fun beforeSigningIn(userId: String): Boolean {
@@ -124,24 +127,32 @@ class LocalAccountGuard(
 
     /**
      * Notes that the local data is owed a clear, the moment the server confirms it has
-     * deleted the account (row 76), so that a process killed before [clearNow] finishes
-     * still clears at its next start.
+     * deleted the account (row 76), so that a process killed before
+     * [clearForDeletedAccount] finishes still clears at its next start.
      */
     fun oweClear() = owner.oweClear()
 
     /**
      * Clears the local data now, for the account the server has just deleted (v0.7.2, row
-     * 76), and forgets whose it was. Blocking, as the clear is; called off the main thread.
+     * 76). Blocking, as the clear is; called off the main thread.
      *
-     * Owed first and forgotten last, so a process killed part-way finds the clear still
-     * owed. If the clear throws, it stays owed, and the exception reaches the caller.
+     * The clear stays owed afterwards, until [forgetDeletedAccount]: the caller removes the
+     * tokens in between, and a process killed before they are gone must find the clear
+     * owed at its next start, or it would open signed in to an account that no longer
+     * exists. If the clear throws, it stays owed, and the exception reaches the caller.
      */
     @Synchronized
-    fun clearNow() {
+    fun clearForDeletedAccount() {
         owner.oweClear()
         clearLocalData()
-        owner.forget()
     }
+
+    /**
+     * The phone is nobody's, and nothing is owed: the last step after a deleted account's
+     * data and tokens have both gone.
+     */
+    @Synchronized
+    fun forgetDeletedAccount() = owner.forget()
 
     /**
      * Finishes a clear a deleted account is still owed, at the start of the app. Returns

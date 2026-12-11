@@ -56,6 +56,9 @@ class AssessmentSyncStopTest {
     private val asked: MutableList<String> = Collections.synchronizedList(mutableListOf<String>())
     private val written: MutableList<String> = Collections.synchronizedList(mutableListOf<String>())
 
+    /** Run inside the write of a downloaded assessment, before it lands. */
+    @Volatile private var duringWrite: () -> Unit = {}
+
     @Before
     fun setUp() {
         server = MockWebServer().apply {
@@ -102,7 +105,7 @@ class AssessmentSyncStopTest {
             "knownSessions" to { emptyMap<String, Long>() },
             "dismissedSessions" to { emptySet<String>() },
             "applyPieceStage" to { written += "stage"; Unit },
-            "writeSynced" to { written += "assessment"; Unit },
+            "writeSynced" to { duringWrite(); written += "assessment"; Unit },
         )
         return AssessmentSync(
             client = client,
@@ -139,7 +142,7 @@ class AssessmentSyncStopTest {
         // server answer, as cancelling the request does in the app. What the sync had
         // written by the time the clear was let in is read inside it.
         val clear = async(Dispatchers.IO) {
-            sync.stoppedWhile(afterAsking = { answerList.countDown() }) { written.toList() }
+            sync.stoppedWhile(whileWaiting = { answerList.countDown() }) { written.toList() }
         }
 
         val outcome = running.await()
@@ -152,6 +155,36 @@ class AssessmentSyncStopTest {
         assertTrue("wrote before the clear: $writtenBeforeClear", writtenBeforeClear.isEmpty())
         assertTrue("wrote: $written", written.isEmpty())
         assertFalse("asked: $asked", asked.any { it == "GET /v1/sessions/$SESSION" })
+    }
+
+    @Test
+    fun `row 76 - the clear starts only once a sync that is writing has finished`() = runBlocking {
+        // The sync is past its last check and inside the write of an assessment. The clear
+        // must not run beside that write: it would delete the rows and the write would then
+        // put the assessment back.
+        val inWrite = CountDownLatch(1)
+        val finishWrite = CountDownLatch(1)
+        duringWrite = {
+            inWrite.countDown()
+            finishWrite.await(10, TimeUnit.SECONDS)
+        }
+        answerList.countDown()
+        val sync = sync()
+        val cleared: MutableList<List<String>> = Collections.synchronizedList(mutableListOf<List<String>>())
+
+        val running = async(Dispatchers.IO) { runCatching { sync.run() } }
+        assertTrue("the sync never reached its write", inWrite.await(10, TimeUnit.SECONDS))
+        val clear = async(Dispatchers.IO) { sync.stoppedWhile { cleared += written.toList() } }
+
+        // Time enough for a clear that did not wait to have run.
+        delay(300)
+        assertTrue("the clear ran beside the write", cleared.isEmpty())
+
+        finishWrite.countDown()
+        running.await()
+        clear.await()
+        // It ran once, after the write had landed, so what it clears includes that write.
+        assertEquals(listOf(listOf("assessment")), cleared.toList())
     }
 
     @Test

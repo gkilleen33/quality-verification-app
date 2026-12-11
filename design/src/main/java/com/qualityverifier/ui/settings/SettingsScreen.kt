@@ -37,9 +37,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.qualityverifier.di.AppContainer
 import com.qualityverifier.text.AuthLabels
@@ -245,6 +249,20 @@ fun SettingsScreen(
                 TextButton(onClick = { confirmingDelete = false }) { Text(labels.keepAccount) }
             },
         )
+    }
+
+    // The server has deleted the account and the phone's copy is being cleared (row 76).
+    // Over the whole screen, so nothing under it can be pressed meanwhile: the location
+    // switch would otherwise store an answer on a phone that is about to be nobody's. It
+    // goes when the app leaves for its first screen.
+    if (deleted) {
+        Dialog(
+            onDismissRequest = {},
+            properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+        ) {
+            // Read by TalkBack, which says nothing for a spinner alone.
+            CircularProgressIndicator(Modifier.semantics { contentDescription = labels.deleteAccount })
+        }
     }
 
     // The same dialog as Kagua's Profile, worded from the same labels. Confirmed rather
