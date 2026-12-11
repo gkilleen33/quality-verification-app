@@ -122,7 +122,7 @@ fun HomeScreen(
             // screen does; with no browser the menu stays, showing the address.
             extraItems = listOf(
                 PrivacyPolicy.menuItem(words, policyAddressShown) {
-                    if (PrivacyPolicy.open(context)) menuOpen = false else policyAddressShown = true
+                    PrivacyPolicy.menuTap(context, closeMenu = { menuOpen = false }) { policyAddressShown = it }
                 },
             ),
             // What the Profile screen said under "Account", and its version line.

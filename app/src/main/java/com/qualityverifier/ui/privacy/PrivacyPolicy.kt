@@ -7,17 +7,24 @@ import android.util.Log
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -41,8 +48,8 @@ object PrivacyPolicy {
     const val URL = "https://haddonnathan.github.io/dil-apps/kagua.html"
 
     /**
-     * Opens the page in the phone's browser. False on a phone with no app that opens a web
-     * address, where the caller shows [URL] as text instead, to be read or copied.
+     * Opens the page in the phone's browser. False on a phone with no app that will open a
+     * web address, where the caller shows [URL] as text instead.
      */
     fun open(context: Context): Boolean = opened {
         // A new task, as the update prompt's link is: [context] is not always an activity.
@@ -56,11 +63,28 @@ object PrivacyPolicy {
     } catch (e: ActivityNotFoundException) {
         Log.w(TAG, "No app can open $URL", e)
         false
+    } catch (e: SecurityException) {
+        // An app claims web addresses and will not be started by another. The same to the
+        // person as no browser: the address, in words.
+        Log.w(TAG, "The app that opens $URL refused", e)
+        false
+    }
+
+    /**
+     * A tap on the Settings menu's row: the page opens and the menu closes, as it does for
+     * any row that opens a screen; or, with no browser, the menu stays and the row shows the
+     * address. [showAddress] is told either way, so an address shown once goes again on a
+     * later tap that does open the page.
+     */
+    fun menuTap(context: Context, closeMenu: () -> Unit, showAddress: (Boolean) -> Unit) {
+        val opened = open(context)
+        showAddress(!opened)
+        if (opened) closeMenu()
     }
 
     /**
      * The Settings menu's row. [addressShown] once a tap has found no browser: the address
-     * is then the line under the label, and the menu stays open so it can be read.
+     * is then the line under the label, to be read and typed into a browser elsewhere.
      */
     fun menuItem(words: KaguaScreenLabels, addressShown: Boolean, onClick: () -> Unit) = SettingsMenuItem(
         label = words.privacyPolicy,
@@ -79,6 +103,10 @@ object PrivacyPolicy {
 fun PrivacyPolicyLink(label: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var addressShown by rememberSaveable { mutableStateOf(false) }
+    // The link is the last thing on a scrolling screen, so the address would appear below
+    // what is visible. It is scrolled into view, and TalkBack reads it, when it appears.
+    val address = remember { BringIntoViewRequester() }
+    LaunchedEffect(addressShown) { if (addressShown) address.bringIntoView() }
     Column(modifier) {
         TextButton(
             onClick = { addressShown = !PrivacyPolicy.open(context) },
@@ -91,7 +119,10 @@ fun PrivacyPolicyLink(label: String, modifier: Modifier = Modifier) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(address)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
         }
