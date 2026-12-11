@@ -119,6 +119,23 @@ class TrackerConsentTextTest {
 
     // ------------------------------------------------------------ rows 82 and 85: 2026-12-11
 
+    /**
+     * The 2026-12-11 wording's hashes, computed outside Kotlin from the approved words on
+     * 11 December 2026. A change to either question without a new [TrackerConsentText.VERSION]
+     * would otherwise record a new text under a label that already means another.
+     */
+    @Test
+    fun `row 82 - the 2026-12-11 wording is pinned`() {
+        assertEquals(
+            "8ef8bb0ce196fdfa66d8e4564035c575d7c6d04e716fd2ae198609527a5342cf",
+            TrackerConsentText.published[Triple("tracker_read", "2026-12-11", "en")],
+        )
+        assertEquals(
+            "61d1189193389e4c80eda4ae86cdcc44c105531a764b9c7f19d0740ba0e53e2b",
+            TrackerConsentText.published[Triple("tracker_send", "2026-12-11", "en")],
+        )
+    }
+
     @Test
     fun `row 82 - the current questions name ExpenseLog, never PesaLog`() {
         listOf(TrackerConsentText.READ, TrackerConsentText.SEND).forEach {
