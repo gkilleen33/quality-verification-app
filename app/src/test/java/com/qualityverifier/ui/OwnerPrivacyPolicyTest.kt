@@ -40,15 +40,31 @@ class OwnerPrivacyPolicyTest {
         assertTrue(profile.contains("onOpenSettings = { navController.navigate(Routes.SETTINGS)"))
     }
 
+    /**
+     * The block that draws the slot, at the indentation of the screen's own column: inside
+     * another `if` (the sign-out button's, which Kagua never passes) it would be indented
+     * further and never drawn on Kagua, though its lines would still come in the same order.
+     */
+    private val slotBlock =
+        "\n            if (privacyPolicy != null) {\n" +
+            "                Spacer(Modifier.height(28.dp))\n" +
+            "                privacyPolicy(!busy)\n" +
+            "            }\n"
+
     @Test
     fun `row 83 - the slot is drawn above Delete my account, below the location switch`() {
         val location = settings.indexOf("LocationOptIn(labels, container.locationPreference)")
-        val slot = settings.indexOf("privacyPolicy(!busy)")
+        val signOut = settings.indexOf("if (onSignOut != null) {")
+        val signOutEnd = settings.indexOf(") { Text(labels.signOut) }\n            }\n")
+        val slot = settings.indexOf(slotBlock)
         val delete = settings.indexOf("Text(labels.deleteAccount, style = MaterialTheme.typography.titleMedium)")
         assertTrue("no location switch", location >= 0)
-        assertTrue("the slot is never drawn", slot >= 0)
+        assertTrue("no sign-out block", signOut >= 0 && signOutEnd > signOut)
+        assertTrue("the slot is not drawn in the screen's own column", slot >= 0)
         assertTrue("no deletion section", delete >= 0)
         assertTrue(location < slot && slot < delete)
+        // After the sign-out block has closed, not inside it.
+        assertTrue("the slot sits inside the sign-out block", slot > signOutEnd)
     }
 
     @Test

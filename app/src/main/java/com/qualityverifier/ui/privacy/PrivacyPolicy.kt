@@ -105,7 +105,7 @@ object PrivacyPolicy {
 fun PrivacyPolicyLink(label: String, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val context = LocalContext.current
     var addressShown by rememberSaveable { mutableStateOf(false) }
-    // The link is the last thing on a scrolling screen, so the address would appear below
+    // The link is on scrolling screens, last on sign-up, so the address can appear below
     // what is visible. It is scrolled into view, and TalkBack reads it, when it appears.
     val address = remember { BringIntoViewRequester() }
     LaunchedEffect(addressShown) { if (addressShown) address.bringIntoView() }
