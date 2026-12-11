@@ -10,6 +10,7 @@ import com.qualityverifier.data.sync.AssessmentSync
 import com.qualityverifier.data.sync.FirstDownload
 import com.qualityverifier.di.AppContainer
 import com.qualityverifier.domain.SessionSummary
+import com.qualityverifier.ui.home.HomeOffline
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -39,6 +40,18 @@ class ReportsViewModel(
             FirstDownload.shows(pending, status, running)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    /**
+     * Home's red "Kagua can't reach the server" box, here too, while a sign-in's first
+     * download is unfinished and the last sync could not read from the server (row 81).
+     * Without it this screen would show a short or empty list, and "Check your first piece",
+     * with nothing to say the rest had not arrived. Only then: on any other day this screen
+     * is as it was.
+     */
+    val downloadStopped: StateFlow<Boolean> =
+        combine(sync.firstDownloadPending, sync.status, _syncing) { pending, status, running ->
+            pending && HomeOffline.shows(status, running)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
     init {
         // Reports is always reached before or after a chat, so this is a reliable place
         // to clean up photos from conversations the user abandoned before sending.
@@ -59,7 +72,9 @@ class ReportsViewModel(
         viewModelScope.launch {
             _syncing.value = true
             try {
-                sync.run()
+                // "Try again" in the red box calls this too (row 81): a sync that cannot
+                // reach the server is the box again, never a crash, as on Home.
+                runCatching { sync.run() }
             } finally {
                 _syncing.value = false
             }

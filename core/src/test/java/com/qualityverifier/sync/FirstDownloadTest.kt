@@ -47,7 +47,15 @@ class FirstDownloadTest {
     /** What the server answers a request for the list of assessments. */
     @Volatile private var listAnswer: () -> MockResponse = { MockResponse().setResponseCode(200).setBody("""{"sessions":[]}""") }
 
+    /** What the server answers a request for one assessment. */
+    @Volatile private var detailAnswer: () -> MockResponse = { MockResponse().setResponseCode(503) }
+
+    /** Run as the server answers the profile read that follows a sign-in. */
+    @Volatile private var atProfileRead: () -> Unit = {}
+
     @Volatile private var signInAccepted = true
+
+    private val written: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf<String>())
 
     @Before
     fun setUp() {
@@ -60,8 +68,12 @@ class FirstDownloadTest {
                             MockResponse().setResponseCode(401).setBody("""{"error":"invalid_credentials"}""")
                         request.method == "POST" && path.startsWith("/v1/auth/") ->
                             MockResponse().setResponseCode(200).setBody(TOKENS)
-                        request.method == "GET" && path == "/v1/me" -> MockResponse().setResponseCode(200).setBody("{}")
+                        request.method == "GET" && path == "/v1/me" -> {
+                            atProfileRead()
+                            MockResponse().setResponseCode(200).setBody("{}")
+                        }
                         request.method == "GET" && path == "/v1/sessions" -> listAnswer()
+                        request.method == "GET" && path == "/v1/sessions/$SESSION" -> detailAnswer()
                         else -> MockResponse().setResponseCode(503)
                     }
                 }
@@ -78,7 +90,7 @@ class FirstDownloadTest {
         private var access: String? = null
         private var refresh: String? = null
         private var user: String? = null
-        private var firstDownload = false
+        @Volatile private var firstDownload = false
         override fun accessToken() = access
         override fun refreshToken() = refresh
         override fun userId() = user
@@ -121,6 +133,8 @@ class FirstDownloadTest {
                 "unsyncedPieceStudios" to { emptyList<Any>() },
                 "knownSessions" to { emptyMap<String, Long>() },
                 "dismissedSessions" to { emptySet<String>() },
+                "applyPieceStage" to { Unit },
+                "writeSynced" to { written += "assessment"; Unit },
             ),
             images = stub<SessionImageStore>(),
             tokens = tokens,
@@ -221,6 +235,77 @@ class FirstDownloadTest {
     }
 
     @Test
+    fun `row 81 - a download cut short part-way keeps the record and shows the red box, not a short list alone`() = runTest {
+        // The list is read, and then the signal goes: the server will not hand over the one
+        // assessment it listed. Home must not show a short list with nothing to say why.
+        listAnswer = { MockResponse().setResponseCode(200).setBody("""{"sessions":[$SESSION_JSON]}""") }
+        val app = App(TokensOnPhone())
+        app.signIn()
+
+        val result = app.sync.run()
+
+        assertTrue(result.reachedServer)
+        assertEquals(1, result.missed)
+        assertTrue(written.isEmpty())
+        assertTrue("the first download was called finished", app.sync.firstDownloadPending.value)
+        assertTrue(app.tokens.firstDownloadPending())
+        // Said as "can't reach the server", with its "Try again".
+        assertTrue(SyncStep.PULL in app.sync.status.value.failed)
+        assertFalse(FirstDownload.shows(pending = true, status = app.sync.status.value, syncing = false))
+
+        // "Try again", with the signal back: the assessment arrives and the download is over.
+        detailAnswer = { MockResponse().setResponseCode(200).setBody("""{"session":$SESSION_JSON,"messages":[]}""") }
+        app.sync.run()
+        assertEquals(listOf("assessment"), written.toList())
+        assertFalse(app.sync.firstDownloadPending.value)
+        assertTrue(app.sync.status.value.failed.isEmpty())
+    }
+
+    @Test
+    fun `row 81 - on an ordinary sync an assessment the server will not hand over is not a failed sync`() = runTest {
+        // As before v0.7.2: it is fetched next time, and no red box shows for it.
+        listAnswer = { MockResponse().setResponseCode(200).setBody("""{"sessions":[$SESSION_JSON]}""") }
+        val app = App(TokensOnPhone())
+        app.register()
+
+        val result = app.sync.run()
+
+        assertEquals(1, result.missed)
+        assertTrue(app.sync.status.value.failed.isEmpty())
+    }
+
+    @Test
+    fun `row 81 - the record is on the phone before the profile is read, so a kill during sign-in keeps it`() = runTest {
+        val phone = TokensOnPhone()
+        var pendingAtProfileRead: Boolean? = null
+        atProfileRead = { pendingAtProfileRead = phone.firstDownloadPending() }
+
+        App(phone).signIn()
+
+        assertEquals(true, pendingAtProfileRead)
+    }
+
+    @Test
+    fun `row 81 - a sync begun for one account does not end the next account's first download`() = runTest {
+        // One maker signs out while a sync of theirs is still waiting on the server; another
+        // signs in before it answers.
+        val phone = TokensOnPhone()
+        val app = App(phone)
+        app.signIn()
+        listAnswer = {
+            // The next account signs in while the first one's list request is in flight.
+            phone.save("access-2", 900, "refresh-2", "u2")
+            phone.setFirstDownloadPending(true)
+            MockResponse().setResponseCode(200).setBody("""{"sessions":[]}""")
+        }
+
+        app.sync.run()
+
+        assertTrue("the first account's sync ended the second's download", phone.firstDownloadPending())
+        assertTrue(app.sync.firstDownloadPending.value)
+    }
+
+    @Test
     fun `row 81 - the record is kept across a restart of the app`() = runTest {
         val phone = TokensOnPhone()
         App(phone).signIn()
@@ -275,5 +360,7 @@ class FirstDownloadTest {
 
     private companion object {
         const val TOKENS = """{"access_token":"access","expires_in":900,"refresh_token":"refresh","user_id":"u1"}"""
+        const val SESSION = "2ff77920-3928-46e5-8a77-5e16c1e901c6"
+        const val SESSION_JSON = """{"id":"$SESSION","item_type_id":"wooden-stool","created_at":1,"updated_at":2}"""
     }
 }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.AlertDialog
@@ -34,6 +35,8 @@ import com.qualityverifier.ui.parts.Parts
 import com.qualityverifier.ui.parts.PrimaryButton
 import com.qualityverifier.ui.parts.RowCard
 import com.qualityverifier.ui.parts.ScreenTitle
+import com.qualityverifier.ui.parts.StatusBox
+import com.qualityverifier.ui.parts.StatusKind
 import com.qualityverifier.ui.parts.StillGettingLine
 import com.qualityverifier.ui.rememberKaguaLabels
 import com.qualityverifier.ui.rememberReportLabels
@@ -58,6 +61,7 @@ fun ReportsScreen(
     val viewModel: ReportsViewModel = viewModel(factory = ReportsViewModel.factory(container))
     val sessions by viewModel.sessions.collectAsState()
     val gettingReports by viewModel.gettingReports.collectAsState()
+    val downloadStopped by viewModel.downloadStopped.collectAsState()
     val words = rememberKaguaLabels()
 
     LazyColumn(
@@ -70,19 +74,29 @@ fun ReportsScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        // After a sign-in the reports download one at a time (row 81). Until the first
+        // download has finished, the line says more may appear; if it stopped because the
+        // server could not be reached, Home's red box says so here too, with "Try again".
+        // Keyed, as the items around them are, so the list keeps its place when they go.
+        val firstDownload: LazyListScope.() -> Unit = {
+            if (downloadStopped) {
+                item(key = "download-stopped") {
+                    StatusBox(StatusKind.FAILURE, words.offlineTitle, words.offlineLine, words.tryAgain, onButton = viewModel::refresh)
+                }
+            }
+            if (gettingReports) item(key = "getting-reports") { StillGettingLine(words.gettingReports) }
+        }
         if (sessions.isEmpty()) {
-            item { ScreenTitle(words.reportsTitle) }
-            // Nothing has arrived yet after a sign-in (row 81): said, so the empty card
-            // under it does not read as "you have no reports".
-            if (gettingReports) item { StillGettingLine(words.gettingReports) }
-            item { RowCard(hint = words.reportsEmpty) }
-            item { PrimaryButton(words.checkFirstPiece, onClick = onCheckFirst, icon = Icons.Filled.PhotoCamera) }
+            item(key = "title") { ScreenTitle(words.reportsTitle) }
+            // Nothing has arrived yet: said, so the empty card under it does not read as
+            // "you have no reports".
+            firstDownload()
+            item(key = "empty") { RowCard(hint = words.reportsEmpty) }
+            item(key = "check-first") { PrimaryButton(words.checkFirstPiece, onClick = onCheckFirst, icon = Icons.Filled.PhotoCamera) }
         } else {
-            item { ScreenTitle(words.reportsTitle, line = words.reportsLine) }
-            // After a sign-in the reports download one at a time (row 81): said above the
-            // list until the first download has finished.
-            if (gettingReports) item { StillGettingLine(words.gettingReports) }
-            item {
+            item(key = "title") { ScreenTitle(words.reportsTitle, line = words.reportsLine) }
+            firstDownload()
+            item(key = "reports") {
                 RowCard {
                     sessions.forEachIndexed { i, session ->
                         // The chip and the item name follow the assessment's language, so they

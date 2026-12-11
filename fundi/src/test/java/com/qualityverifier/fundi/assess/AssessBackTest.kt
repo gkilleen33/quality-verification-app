@@ -118,7 +118,7 @@ class AssessBackTest {
 
         assertTrue(
             "the route gives the bar no name",
-            Regex("""AssessScreen\([\s\S]*?backLabel\s*=\s*backLabel\(navController,\s*entry""").containsMatchIn(nav),
+            Regex("""AssessScreen\([\s\S]*?backLabel\s*=\s*backLabel\(\s*navController,\s*entry""").containsMatchIn(nav),
         )
     }
 

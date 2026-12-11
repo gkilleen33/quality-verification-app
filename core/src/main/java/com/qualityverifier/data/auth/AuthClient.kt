@@ -221,6 +221,11 @@ class AuthClient(
                         refreshToken = decoded.refreshToken,
                         userId = decoded.userId,
                     )
+                    // A sign-in has assessments to fetch, a registration none (row 81). Stored
+                    // straight after the tokens, before the profile is read over the network:
+                    // an app killed in between must not open signed in with no word that its
+                    // pieces are still to come. Set either way, so no earlier account's is left.
+                    store.setFirstDownloadPending(bySignIn)
                     // From the sign-in answer itself (row 12), so a shop's tablet behaves as
                     // one from its first screen even if the profile read below fails.
                     store.setShopMode(decoded.shopMode)

@@ -76,6 +76,12 @@ class AssessmentSync(
         val rosterWrites: Int = 0,
         /** The push steps that did not finish ([Pushed.failed]). */
         val failed: List<SyncStep> = emptyList(),
+        /**
+         * Assessments the server listed, the phone lacked, and the server then would not hand
+         * over: no connection by then, usually. They come with the next sync. Not ones passed
+         * over on purpose (dismissed here, or of a kind this build does not know).
+         */
+        val missed: Int = 0,
     )
 
     private val _status = MutableStateFlow(SyncStatus())
@@ -172,6 +178,10 @@ class AssessmentSync(
 
     private suspend fun runOnce(): Result {
         stopIfAsked()
+        // Whose first download this run may end (row 81). A run started for an account that
+        // has since signed out must not end the next account's.
+        val account = tokens.userId()
+        val firstDownload = _firstDownloadPending.value
         val result = try {
             pushAndPull()
         } catch (e: CancellationException) {
@@ -180,7 +190,12 @@ class AssessmentSync(
             _status.value = SyncStatus(failedAt = now(), failed = listOf(SyncStep.PULL), lastSucceededAt = _status.value.lastSucceededAt)
             throw e
         }
-        val failed = result.failed + listOfNotNull(SyncStep.PULL.takeUnless { result.reachedServer })
+        // During a first download, an assessment the server listed and would not hand over is
+        // a download that did not finish: the signal went part-way. Said as a failed pull, so
+        // Home shows "can't reach the server" with its "Try again" rather than a short list
+        // and nothing else (row 81). On an ordinary sync it is as before: fetched next time.
+        val cutShort = firstDownload && result.reachedServer && result.missed > 0
+        val failed = result.failed + listOfNotNull(SyncStep.PULL.takeIf { !result.reachedServer || cutShort })
         // The pieces on the phone are the server's as of any sync that reached it, even one
         // where a single row was refused.
         val reached = if (result.reachedServer) now() else _status.value.lastSucceededAt
@@ -189,9 +204,9 @@ class AssessmentSync(
         } else {
             SyncStatus(failedAt = now(), failed = failed, lastSucceededAt = reached)
         }
-        // The server's list was read through: whatever it had for this account is on the
-        // phone, so the first download after a sign-in is over (row 81).
-        if (result.reachedServer && _firstDownloadPending.value) {
+        // The server's list was read through and everything on it fetched: whatever it had for
+        // this account is on the phone, so the first download after a sign-in is over.
+        if (firstDownload && result.reachedServer && !cutShort && account != null && tokens.userId() == account) {
             tokens.setFirstDownloadPending(false)
             _firstDownloadPending.value = false
         }
@@ -261,6 +276,7 @@ class AssessmentSync(
         // alone. Fetching them back would make the delete look like it failed.
         val dismissed = sessions.dismissedSessions()
         var fetched = 0
+        var missed = 0
         for (summary in remote) {
             // Before each assessment, so a clear waits for one request at most, not the list.
             stopIfAsked()
@@ -280,7 +296,11 @@ class AssessmentSync(
             // be skipped without a second request.
             if (localStamp != null && localStamp >= summary.updatedAt) continue
 
-            val detail = client.session(summary.id) ?: continue
+            val detail = client.session(summary.id)
+            if (detail == null) {
+                missed++
+                continue
+            }
             val itemType = ItemType.fromId(detail.session.itemTypeId)
             if (itemType == null) {
                 // A protocol this build does not know about — an older app against a newer
@@ -343,7 +363,7 @@ class AssessmentSync(
         }
         Result(
             fetched, deletes, reachedServer = true, reviews = reviews, names = names, rosterWrites = rosterWrites,
-            failed = pushed.failed,
+            failed = pushed.failed, missed = missed,
         )
     }
 

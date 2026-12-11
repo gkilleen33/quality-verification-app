@@ -48,24 +48,47 @@ class StillGettingReportsTest {
     fun `row 81 - Home draws the line under its red box, above the question`() {
         val box = home.indexOf("StatusBox(StatusKind.FAILURE")
         val line = home.indexOf("StillGettingLine(words.gettingReports)")
-        val question = home.indexOf("Text(words.homeQuestion")
+        val question = home.indexOf("words.homeQuestion")
+        assertTrue("Home draws no red box", box >= 0)
         assertTrue("Home draws no line", line >= 0)
+        assertTrue("Home draws no question", question >= 0)
         assertTrue(box < line && line < question)
     }
 
     @Test
-    fun `row 81 - My reports draws the line above the list, and above the empty card`() {
+    fun `row 81 - My reports draws the line, or the red box, above the list and above the empty card`() {
+        // One block draws both, and each branch of the screen calls it under the title.
+        val block = reports.substringAfter("val firstDownload:").substringBefore("if (sessions.isEmpty())")
+        assertTrue(block.contains("StatusBox(StatusKind.FAILURE"))
+        assertTrue(block.contains("StillGettingLine(words.gettingReports)"))
+
+        assertTrue("My reports has no empty state", reports.contains("if (sessions.isEmpty()) {"))
         val empty = reports.substringAfter("if (sessions.isEmpty()) {").substringBefore("} else {")
-        val listed = reports.substringAfter("} else {")
-        assertTrue(empty.indexOf("StillGettingLine(words.gettingReports)") in 0 until empty.indexOf("RowCard(hint = words.reportsEmpty)"))
-        assertTrue(listed.indexOf("StillGettingLine(words.gettingReports)") in 0 until listed.indexOf("RowCard {"))
+        val listed = reports.substringAfter("if (sessions.isEmpty()) {").substringAfter("} else {")
+        val emptyCard = empty.indexOf("words.reportsEmpty")
+        val list = listed.indexOf("sessions.forEachIndexed")
+        assertTrue(emptyCard >= 0 && list >= 0)
+        assertTrue("not above the empty card", empty.indexOf("firstDownload()") in 0 until emptyCard)
+        assertTrue("not above the list", listed.indexOf("firstDownload()") in 0 until list)
     }
 
     @Test
     fun `row 81 - a shop's tablet never shows the line, and both screens read the record`() {
         // The tablet downloads no reports (row 12), so nothing would ever end its line.
-        assertTrue(homeModel.contains("!shopMode && FirstDownload.shows(pending, status, running)"))
-        assertTrue(homeModel.contains("combine(sync.firstDownloadPending, sync.status, syncing)"))
-        assertTrue(reportsModel.contains("combine(sync.firstDownloadPending, sync.status, _syncing)"))
+        assertTrue(Regex("""!shopMode\s*&&\s*FirstDownload\.shows\(""").containsMatchIn(homeModel))
+        assertTrue(Regex("""combine\(\s*sync\.firstDownloadPending,\s*sync\.status,\s*syncing\s*\)""").containsMatchIn(homeModel))
+        assertTrue(Regex("""combine\(\s*sync\.firstDownloadPending,\s*sync\.status,\s*_syncing\s*\)""").containsMatchIn(reportsModel))
+    }
+
+    @Test
+    fun `row 81 - My reports shows the red box only while a first download is unfinished`() {
+        // On any other day the screen is as it was in v0.7.1: no red box of its own.
+        assertTrue(Regex("""pending\s*&&\s*HomeOffline\.shows\(status,\s*running\)""").containsMatchIn(reportsModel))
+        val stopped = SyncStatus(failedAt = 2_000L, failed = listOf(SyncStep.PULL))
+        // The rule the view model applies, for each case.
+        fun shows(pending: Boolean, syncing: Boolean) = pending && HomeOffline.shows(stopped, syncing)
+        assertTrue(shows(pending = true, syncing = false))
+        assertFalse("while Try again runs, the line is back in its place", shows(pending = true, syncing = true))
+        assertFalse(shows(pending = false, syncing = false))
     }
 }

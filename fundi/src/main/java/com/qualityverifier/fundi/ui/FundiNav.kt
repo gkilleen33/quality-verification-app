@@ -726,8 +726,12 @@ fun FundiNav() {
                 givenLabel = givenLabel,
                 // Back at the top of the conversation, naming the screen under this one (row 80).
                 // A linked worker's piece has no assessment on this phone until the first
-                // turn is stored, so until then its page is named by the worker's name for it.
-                backLabel = backLabel(navController, entry, pieceNameUntilRead = givenLabel.takeIf { theirs }),
+                // turn is stored, so until then its page is named as it will be after: by
+                // the worker's name for it, or the kind of piece.
+                backLabel = backLabel(
+                    navController, entry,
+                    pieceNameUntilRead = (givenLabel ?: itemType.homeLabel).takeIf { theirs },
+                ),
                 presetStudio = Routes.studioOf(entry.arguments?.getString("studio")),
                 // "Back to the <piece>" on the closing screen (row 56): the piece's page, also
                 // when this final assessment was opened from Send report on top of it.
