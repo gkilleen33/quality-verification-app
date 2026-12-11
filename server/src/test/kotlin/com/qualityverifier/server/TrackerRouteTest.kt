@@ -1021,6 +1021,27 @@ class TrackerRouteTest {
         )
     }
 
+    // ------------------------------------------------------------ row 82: the questions of 2026-12-11
+
+    @Test
+    fun `row 82 - a phone still on PesaLog 0_2_0 can record an agreement to the 2026-11-24 questions`() = testApplication {
+        val world = TermsWorld()
+        val client = world.mountTracker(this)
+        assertEquals(HttpStatusCode.NoContent, client.agreeToTrackerTerms(world).status)
+        val old = TrackerConsentText.VERSION_2026_11_24
+
+        // What 0.2.0 sends: the 2026-11-24 label and the hash of the words it shows.
+        listOf("tracker_read", "tracker_send").forEach { kind ->
+            val sha = TrackerConsentText.published.getValue(Triple(kind, old, "en"))
+            assertEquals(kind, HttpStatusCode.NoContent, client.agreeToVersion(world, kind, old, sha).status)
+        }
+        assertEquals(listOf(old, old), world.consents.rows.takeLast(2).map { it.agreement?.version })
+
+        // The renamed wording is its own version: its hash under the old label is no text any phone showed.
+        val renamed = TrackerConsentText.sha256Of(TrackerConsentText.SEND)
+        assertEquals(HttpStatusCode.Conflict, client.agreeToVersion(world, "tracker_send", old, renamed).status)
+    }
+
     // ------------------------------------------------------------ row 84: the terms of 2026-12-11
 
     @Test

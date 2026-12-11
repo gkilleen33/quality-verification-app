@@ -167,7 +167,7 @@ fun Route.consentRoutes(users: AuthStore, terms: Terms) {
                     HttpStatusCode.BadRequest,
                     ErrorResponse(
                         "invalid_request",
-                        "only a transfer agreement, the M-Pesa questions and PesaLog's questions can be withdrawn",
+                        "only a transfer agreement, the M-Pesa questions and ExpenseLog's questions can be withdrawn",
                     ),
                 )
                 return@post
