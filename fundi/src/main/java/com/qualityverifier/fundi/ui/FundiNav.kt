@@ -725,7 +725,9 @@ fun FundiNav() {
                 pieceMine = !theirs,
                 givenLabel = givenLabel,
                 // Back at the top of the conversation, naming the screen under this one (row 80).
-                backLabel = backLabel(navController, entry),
+                // A linked worker's piece has no assessment on this phone until the first
+                // turn is stored, so until then its page is named by the worker's name for it.
+                backLabel = backLabel(navController, entry, pieceNameUntilRead = givenLabel.takeIf { theirs }),
                 presetStudio = Routes.studioOf(entry.arguments?.getString("studio")),
                 // "Back to the <piece>" on the closing screen (row 56): the piece's page, also
                 // when this final assessment was opened from Send report on top of it.
@@ -779,6 +781,8 @@ private fun piecesViewModel(
 private fun backLabel(
     navController: androidx.navigation.NavHostController,
     entry: androidx.navigation.NavBackStackEntry,
+    /** The name of the piece's page under this screen while the phone holds no assessment of it. */
+    pieceNameUntilRead: String? = null,
 ): String {
     val words = FundiScreenLabels.ENGLISH
     val previous = remember(entry) { navController.previousBackStackEntry }
@@ -789,7 +793,7 @@ private fun backLabel(
         Routes.PIECE -> {
             val pieceId = previous?.arguments?.getString("pieceId")
             val pieces by piecesViewModel(navController, entry).pieces.collectAsState()
-            pieces?.firstOrNull { it.pieceId == pieceId }?.let(::pieceName)
+            pieces?.firstOrNull { it.pieceId == pieceId }?.let(::pieceName) ?: pieceNameUntilRead
         }
         Routes.WORKER_PAGE -> {
             val workerId = previous?.arguments?.getString("workerId")
