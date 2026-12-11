@@ -34,44 +34,59 @@ enum class WorkshopExit { NEXT, SKIP }
  *
  * So the page now owns the one request to Android, and knows when its box is up:
  *  - The question about each assessment, the last thing above Next, no longer asks Android
- *    from its chip. Next asks (and so does Skip), and the page moves on by itself when
- *    Android answers, with the permission if it was given and without it if it was refused.
- *    One tap on Next.
+ *    from its chip. A yes on a phone without the permission is held by the page. Next stores
+ *    it and asks Android (and so does Skip), and the page moves on by itself when Android
+ *    answers, with the permission if it was given and without it if it was refused. One tap
+ *    on Next. A maker who leaves some other way (the phone's Back, the app closed) has
+ *    stored no answer, so Home asks the question again, as it does of anybody who has not
+ *    answered, and a yes there asks Android: nobody is left with a yes Android never heard.
  *  - The question about the shop still asks from its chip, at once: its point is taken while
  *    the maker watches, and a failure offers "Try again" on this page. While that box is up,
  *    a tap on Next or Skip that reaches the page is held, and the page moves on when Android
  *    answers, after the answer has reached the shop's question.
- *  - Android is asked once per visit by Next or Skip. A maker who has just refused is not
- *    asked again by the next button they press.
  *
  * What it cannot do: a tap that Android's box itself takes never reaches the app. After the
  * shop's chip that can still happen; after the other question it cannot, because the box
  * now comes from Next.
  *
  * The rules are here, apart from Compose, so they are tested without a device;
- * [rememberWorkshopLeave] is the glue.
+ * [rememberWorkshopLeave] is the glue, and holds what has to outlive a rotation.
  */
 class WorkshopLeave(
     private val permissionHeld: () -> Boolean,
     /** Shows Android's box. Its answer comes back through [androidAnswered]. */
     private val askAndroid: () -> Unit,
     private val shop: () -> SetupViewModel.ShopLocation,
-    /** Whether the maker has said yes to a point for each assessment. */
-    private val assessmentsRecord: () -> Boolean,
     /** Tells the shop's question what Android said: it starts the fix, or says location is off. */
     private val onPermission: (Boolean) -> Unit,
     /** Starts the shop's fix without asking, for a phone that already holds the permission. */
     private val onLocate: () -> Unit,
+    /** The chip chosen under the question about each assessment: yes, no, or neither yet. */
+    private val chosen: () -> Boolean?,
+    private val choose: (Boolean) -> Unit,
+    /**
+     * Whether a yes to that question is held: chosen on this page, on a phone without the
+     * permission, and not yet put to Android. Saved with the page, so a rotation keeps it.
+     */
+    private val yesHeld: () -> Boolean,
+    private val holdYes: (Boolean) -> Unit,
+    /** Stores the answer (`LocationPreference.answer`), as every screen that asks does. */
+    private val store: (Boolean) -> Unit,
     private val leave: (WorkshopExit) -> Unit,
-    private val askedOnThisVisit: () -> Boolean,
-    private val markAsked: () -> Unit,
+    /** The button that waits for Android's answer. Saved with the page, so a rotation keeps it. */
+    private val waiting: () -> WorkshopExit?,
+    private val setWaiting: (WorkshopExit?) -> Unit,
 ) {
-    /** True from the moment Android is asked until it answers. */
+    /**
+     * True from the moment Android is asked until it answers, on this build of the page. Not
+     * saved: a page rebuilt while a box shows starts with it false, so a box whose answer
+     * were ever lost could not leave Next holding taps for good.
+     */
     var boxUp: Boolean = false
         private set
 
-    /** The button pressed while the box was up, or that brought it up: honoured at the answer. */
-    private var waiting: WorkshopExit? = null
+    /** The chip to draw as chosen under the question about each assessment, or null for neither. */
+    val assessmentsChosen: Boolean? get() = chosen()
 
     /**
      * The shop's "Yes, record it", and its "Try again": the fix at once on a phone that holds
@@ -85,17 +100,47 @@ class WorkshopLeave(
         }
     }
 
+    /**
+     * A chip under "Can we record your phone's location each time you assess a piece?". A no
+     * is stored at once, and so is a yes on a phone that already holds the permission. A yes
+     * with no permission is held for Next: it is stored when Android is asked about it.
+     */
+    fun answerAssessments(yes: Boolean) {
+        choose(yes)
+        if (!yes || permissionHeld()) {
+            store(yes)
+            holdYes(false)
+        } else {
+            holdYes(true)
+        }
+    }
+
     /** A tap on Next or Skip. */
     fun tap(exit: WorkshopExit) {
         when {
-            // The box is on its way or showing. Leaving now would strand its answer.
-            boxUp -> waiting = exit
-            !permissionHeld() && !askedOnThisVisit() && assessmentsRecord() -> {
-                waiting = exit
-                show()
+            // The box is on its way or showing. Leaving now would strand its answer. The
+            // last button pressed is the one honoured.
+            boxUp -> setWaiting(exit)
+            yesHeld() -> {
+                // Stored before Android answers, as on Home: a maker who says yes here and
+                // then refuses Android's box has still said yes to us.
+                store(true)
+                holdYes(false)
+                if (permissionHeld()) {
+                    go(exit)
+                } else {
+                    setWaiting(exit)
+                    show()
+                }
             }
-            else -> leave(exit)
+            else -> go(exit)
         }
+    }
+
+    /** Leaves, with nothing left waiting: a later box's answer must not leave a second time. */
+    private fun go(exit: WorkshopExit) {
+        setWaiting(null)
+        leave(exit)
     }
 
     /** Android's answer to the box, granted or refused. */
@@ -104,14 +149,17 @@ class WorkshopLeave(
         // The shop's question hears it only while it is waiting for a point: both answers
         // yes, and no point taken or being taken.
         if (shopWaits(shop())) onPermission(granted)
-        val exit = waiting
-        waiting = null
-        if (exit != null) leave(exit)
+        // A held yes about assessments needs no box of its own once the shop's has been
+        // granted. Refused, it stays held, and Next asks about it, as its chip used to.
+        if (granted && yesHeld()) {
+            store(true)
+            holdYes(false)
+        }
+        waiting()?.let(::go)
     }
 
     private fun show() {
         boxUp = true
-        markAsked()
         try {
             askAndroid()
         } catch (e: RuntimeException) {
@@ -131,10 +179,9 @@ class WorkshopLeave(
 /**
  * The workshop page's [WorkshopLeave], with the one permission request the page makes.
  *
- * Whether Android has been asked on this visit is saved with the page, so coming back from
- * the next screen does not ask again. Whether a box is up is not: a page rebuilt while one
- * shows (a rotation) simply waits for Next, and can never be left holding a tap for an
- * answer that will not come.
+ * The chip chosen, a yes still held, and the button waiting for Android's answer are saved
+ * with the page, so a rotation while the box is up still ends with the page moving on when
+ * Android answers.
  */
 @Composable
 fun rememberWorkshopLeave(
@@ -146,7 +193,13 @@ fun rememberWorkshopLeave(
     onSkip: () -> Unit,
 ): WorkshopLeave {
     val context = LocalContext.current
-    var asked by rememberSaveable { mutableStateOf(false) }
+    // Neither chip is selected until the maker chooses, even though the stored switch
+    // defaults to on: an answer nobody gave is not consent.
+    var chosen by rememberSaveable {
+        mutableStateOf(assessLocation?.takeIf { it.answered }?.records)
+    }
+    var yesHeld by rememberSaveable { mutableStateOf(false) }
+    var waiting by rememberSaveable { mutableStateOf<WorkshopExit?>(null) }
     val currentShop by rememberUpdatedState(shop)
     val currentAssess by rememberUpdatedState(assessLocation)
     val currentOnPermission by rememberUpdatedState(onPermission)
@@ -173,12 +226,16 @@ fun rememberWorkshopLeave(
                 )
             },
             shop = { currentShop },
-            assessmentsRecord = { currentAssess?.records == true },
             onPermission = { currentOnPermission(it) },
             onLocate = { currentOnLocate() },
+            chosen = { chosen },
+            choose = { chosen = it },
+            yesHeld = { yesHeld },
+            holdYes = { yesHeld = it },
+            store = { yes -> currentAssess?.answer(yes) },
             leave = { exit -> if (exit == WorkshopExit.NEXT) currentOnNext() else currentOnSkip() },
-            askedOnThisVisit = { asked },
-            markAsked = { asked = true },
+            waiting = { waiting },
+            setWaiting = { waiting = it },
         ).also { holder[0] = it }
     }
 }

@@ -35,7 +35,7 @@ import com.qualityverifier.domain.FundiGoal
 import com.qualityverifier.domain.ToolKind
 import com.qualityverifier.domain.ToolOwnership
 import com.qualityverifier.domain.Workshop
-import com.qualityverifier.fundi.ui.location.AssessmentLocationQuestion
+import com.qualityverifier.fundi.ui.location.AssessmentLocationChips
 import com.qualityverifier.text.FundiLabels
 import com.qualityverifier.ui.plan.WorkingText
 import kotlin.math.roundToInt
@@ -113,9 +113,9 @@ fun WorkshopScreen(
     // about every assessment, wherever it is made, and is asked of everybody.
     if (assessLocation != null) {
         Spacer(Modifier.height(8.dp))
-        // The chip stores the answer and Next asks Android (row 78): this is the last
+        // The page stores the answer and Next asks Android (row 78): this is the last
         // question above Next, and a box raised from the chip arrived as Next was tapped.
-        AssessmentLocationQuestion(labels, assessLocation, askAndroid = false)
+        AssessmentLocationChips(labels, leave.assessmentsChosen, leave::answerAssessments)
     }
 }
 
