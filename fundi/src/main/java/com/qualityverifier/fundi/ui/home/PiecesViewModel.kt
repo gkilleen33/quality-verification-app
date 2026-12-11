@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.qualityverifier.data.session.SessionRepository
 import com.qualityverifier.data.sync.AssessmentSync
+import com.qualityverifier.data.sync.FirstDownload
 import com.qualityverifier.data.sync.PieceApi
 import com.qualityverifier.data.sync.RemoteSentReport
 import com.qualityverifier.domain.PieceStage
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -98,6 +100,20 @@ class PiecesViewModel(
 
     private val _syncing = MutableStateFlow(false)
     val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
+
+    /**
+     * Whether Home says "Getting your pieces. More may appear." above the list (v0.7.2, row
+     * 81): from a sign-in until its first download has finished, and not while the red box
+     * says the server cannot be reached. Never on an ordinary sync.
+     */
+    val gettingPieces: StateFlow<Boolean> =
+        if (sync == null) {
+            MutableStateFlow(false)
+        } else {
+            combine(sync.firstDownloadPending, sync.status, _syncing) { pending, status, running ->
+                FirstDownload.shows(pending, status, running)
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+        }
 
     init {
         refresh()

@@ -37,6 +37,8 @@ data class FundiScreenLabels(
     val settings: String = "Settings",
     val offlineTitle: String = "Fundi Bora can't reach the server",
     val tryAgain: String = "Try again",
+    /** Above "My pieces" from a sign-in until its first download has finished (v0.7.2, row 81). */
+    val gettingPieces: String = "Getting your pieces. More may appear.",
 
     // The Settings menu (row 46)
     val menuChangePassword: String = "Change your password",

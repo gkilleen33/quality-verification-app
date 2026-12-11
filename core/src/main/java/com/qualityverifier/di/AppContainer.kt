@@ -242,6 +242,8 @@ class AppContainer(
         // token is revoked. Model only; nothing that identifies a person.
         deviceName = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})",
         onSignedIn = { appVersionCheck.check() },
+        // A sign-in has a first download to wait for, and Home says so until it ends (row 81).
+        afterEntering = { bySignIn -> assessmentSync.entered(bySignIn) },
         beforeSaving = { userId ->
             // A push from a sign-out moments ago may still be reading the queues. The clear
             // below would delete what it has not sent yet, so it finishes first. Bounded:

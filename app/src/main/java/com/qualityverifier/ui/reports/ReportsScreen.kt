@@ -34,6 +34,7 @@ import com.qualityverifier.ui.parts.Parts
 import com.qualityverifier.ui.parts.PrimaryButton
 import com.qualityverifier.ui.parts.RowCard
 import com.qualityverifier.ui.parts.ScreenTitle
+import com.qualityverifier.ui.parts.StillGettingLine
 import com.qualityverifier.ui.rememberKaguaLabels
 import com.qualityverifier.ui.rememberReportLabels
 import com.qualityverifier.ui.theme.verdictColors
@@ -56,6 +57,7 @@ fun ReportsScreen(
     val container = appContainer()
     val viewModel: ReportsViewModel = viewModel(factory = ReportsViewModel.factory(container))
     val sessions by viewModel.sessions.collectAsState()
+    val gettingReports by viewModel.gettingReports.collectAsState()
     val words = rememberKaguaLabels()
 
     LazyColumn(
@@ -70,10 +72,16 @@ fun ReportsScreen(
     ) {
         if (sessions.isEmpty()) {
             item { ScreenTitle(words.reportsTitle) }
+            // Nothing has arrived yet after a sign-in (row 81): said, so the empty card
+            // under it does not read as "you have no reports".
+            if (gettingReports) item { StillGettingLine(words.gettingReports) }
             item { RowCard(hint = words.reportsEmpty) }
             item { PrimaryButton(words.checkFirstPiece, onClick = onCheckFirst, icon = Icons.Filled.PhotoCamera) }
         } else {
             item { ScreenTitle(words.reportsTitle, line = words.reportsLine) }
+            // After a sign-in the reports download one at a time (row 81): said above the
+            // list until the first download has finished.
+            if (gettingReports) item { StillGettingLine(words.gettingReports) }
             item {
                 RowCard {
                     sessions.forEachIndexed { i, session ->

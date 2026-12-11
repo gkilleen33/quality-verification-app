@@ -7,12 +7,14 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.qualityverifier.data.session.SessionRepository
 import com.qualityverifier.data.sync.AssessmentSync
+import com.qualityverifier.data.sync.FirstDownload
 import com.qualityverifier.di.AppContainer
 import com.qualityverifier.domain.SessionSummary
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -26,6 +28,16 @@ class ReportsViewModel(
 
     private val _syncing = MutableStateFlow(false)
     val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
+
+    /**
+     * "Getting your reports. More may appear." above the list (v0.7.2, row 81): from a
+     * sign-in until its first download has finished, unless the last sync could not reach
+     * the server and none is running. Never on an ordinary sync.
+     */
+    val gettingReports: StateFlow<Boolean> =
+        combine(sync.firstDownloadPending, sync.status, _syncing) { pending, status, running ->
+            FirstDownload.shows(pending, status, running)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     init {
         // Reports is always reached before or after a chat, so this is a reliable place

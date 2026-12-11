@@ -83,6 +83,30 @@ class AssessmentSync(
     /** How the last [run] went: when it failed and what did not go, or nothing once one finished. */
     val status: StateFlow<SyncStatus> = _status.asStateFlow()
 
+    private val _firstDownloadPending = MutableStateFlow(tokens.firstDownloadPending())
+
+    /**
+     * True from a sign-in until the first [run] after it has read the server's list through
+     * (v0.7.2, row 81). On a phone that does not hold the account's assessments, they arrive
+     * one at a time with their photos, over minutes; Home showed one piece, then two, then
+     * five, with no sign that more were coming. While this is true each app's Home says so.
+     *
+     * Kept in the token store as well, so it survives a restart mid-download and goes with a
+     * sign-out. A run that fails leaves it set: the list was not read, so more may still come.
+     */
+    val firstDownloadPending: StateFlow<Boolean> = _firstDownloadPending.asStateFlow()
+
+    /**
+     * An account has entered on this phone, by a sign-in or by a registration. The container
+     * calls it from the auth client once the tokens are saved. A sign-in has a first download
+     * to wait for; a registration has nothing to fetch, and clears whatever an earlier account
+     * left in memory.
+     */
+    fun entered(bySignIn: Boolean) {
+        tokens.setFirstDownloadPending(bySignIn)
+        _firstDownloadPending.value = bySignIn
+    }
+
     /**
      * Pushes what the phone owes, then fetches anything it does not have, and records in
      * [status] whether it all went. A step that failed is named there, and the rest of the
@@ -164,6 +188,12 @@ class AssessmentSync(
             SyncStatus(lastSucceededAt = reached)
         } else {
             SyncStatus(failedAt = now(), failed = failed, lastSucceededAt = reached)
+        }
+        // The server's list was read through: whatever it had for this account is on the
+        // phone, so the first download after a sign-in is over (row 81).
+        if (result.reachedServer && _firstDownloadPending.value) {
+            tokens.setFirstDownloadPending(false)
+            _firstDownloadPending.value = false
         }
         return result
     }
@@ -546,3 +576,18 @@ data class SyncStatus(
      */
     val lastSucceededAt: Long? = null,
 )
+
+/**
+ * When Home says a sign-in's first download is still running (v0.7.2, row 81): "Getting your
+ * pieces. More may appear." Apart from the screens, so both apps decide it the same way and a
+ * test can hold it.
+ */
+object FirstDownload {
+    /**
+     * While the first download is [pending], unless the last sync could not read from the
+     * server and no retry is running: the red "can't reach the server" box says that, and
+     * nothing is being fetched to wait for. Never on an ordinary sync, when nothing is pending.
+     */
+    fun shows(pending: Boolean, status: SyncStatus, syncing: Boolean): Boolean =
+        pending && !(!syncing && status.failedAt != null && SyncStep.PULL in status.failed)
+}

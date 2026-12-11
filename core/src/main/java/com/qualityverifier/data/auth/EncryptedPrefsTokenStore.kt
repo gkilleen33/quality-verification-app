@@ -129,6 +129,15 @@ class EncryptedPrefsTokenStore(
         editor.commit()
     }
 
+    override fun firstDownloadPending(): Boolean = prefs()?.getBoolean(KEY_FIRST_DOWNLOAD, false) ?: false
+
+    @SuppressLint("ApplySharedPref")
+    override fun setFirstDownloadPending(value: Boolean) {
+        val editor = prefs()?.edit() ?: return
+        if (value) editor.putBoolean(KEY_FIRST_DOWNLOAD, true) else editor.remove(KEY_FIRST_DOWNLOAD)
+        editor.commit()
+    }
+
     // Not the shop flag (row 12): a forced sign-out on a shop's tablet must not stop the wipe.
     @SuppressLint("ApplySharedPref")
     override fun clear() {
@@ -140,6 +149,7 @@ class EncryptedPrefsTokenStore(
             ?.remove(KEY_TESTER)
             ?.remove(KEY_TERMS_REQUIRED)
             ?.remove(KEY_OWN_PHONE)
+            ?.remove(KEY_FIRST_DOWNLOAD)
             ?.commit()
     }
 
@@ -163,5 +173,6 @@ class EncryptedPrefsTokenStore(
         const val KEY_TESTER = "is_tester"
         const val KEY_TERMS_REQUIRED = "terms_required"
         const val KEY_OWN_PHONE = "own_phone"
+        const val KEY_FIRST_DOWNLOAD = "first_download_pending"
     }
 }

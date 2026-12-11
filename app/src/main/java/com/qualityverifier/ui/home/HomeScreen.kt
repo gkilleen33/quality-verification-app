@@ -45,6 +45,7 @@ import com.qualityverifier.ui.parts.Parts
 import com.qualityverifier.ui.parts.RowCard
 import com.qualityverifier.ui.parts.StatusBox
 import com.qualityverifier.ui.parts.StatusKind
+import com.qualityverifier.ui.parts.StillGettingLine
 import com.qualityverifier.ui.parts.Wordmark
 import com.qualityverifier.ui.parts.lineStyle
 import com.qualityverifier.ui.privacy.PrivacyPolicy
@@ -84,6 +85,7 @@ fun HomeScreen(
     val authLabels = rememberAuthLabels()
     val viewModel: HomeViewModel = viewModel(factory = HomeViewModel.factory(container, shopMode))
     val offline by viewModel.offline.collectAsState()
+    val gettingReports by viewModel.gettingReports.collectAsState()
     val update by container.appVersionCheck.state.collectAsState()
     val updateLabels = rememberUpdateLabels()
     var askingOwner by remember { mutableStateOf(false) }
@@ -166,6 +168,11 @@ fun HomeScreen(
             item {
                 StatusBox(StatusKind.FAILURE, words.offlineTitle, words.offlineLine, words.tryAgain, onButton = viewModel::refresh)
             }
+        }
+        // After a sign-in the reports download one at a time (row 81). Said here, where the
+        // red box says the server cannot be reached, and above the list on My reports.
+        if (gettingReports) {
+            item { StillGettingLine(words.gettingReports) }
         }
         item {
             Text(words.homeQuestion, color = Parts.Ink, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
