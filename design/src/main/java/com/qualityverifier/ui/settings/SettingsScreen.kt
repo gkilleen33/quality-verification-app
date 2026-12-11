@@ -69,6 +69,11 @@ import com.qualityverifier.ui.location.LocationOptIn
  *   Bora passes the control that withdraws its agreement to send data to the United
  *   States; Kagua passes nothing, so its screen is unchanged. A slot rather than a flag,
  *   because the wording, the confirmation and the request are Fundi Bora's alone.
+ * @param privacyPolicy an app's link to its privacy policy, shown above the deletion section
+ *   and told whether it may be pressed. Kagua passes its link (row 83): a shop's tablet has
+ *   no gear menu, so this screen is where its owner, about to delete the account, can read
+ *   the policy. Fundi Bora passes nothing; its terms page carries its privacy text. A slot,
+ *   because the page and the way it opens are Kagua's, in a module this one cannot see.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -79,6 +84,7 @@ fun SettingsScreen(
     onAccountDeleted: () -> Unit,
     onSignOut: (() -> Unit)? = null,
     agreementSection: (@Composable () -> Unit)? = null,
+    privacyPolicy: (@Composable (enabled: Boolean) -> Unit)? = null,
 ) {
     val viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(container))
 
@@ -206,6 +212,13 @@ fun SettingsScreen(
                         .fillMaxWidth()
                         .height(56.dp),
                 ) { Text(labels.signOut) }
+            }
+
+            // Not pressable while a request is in flight, like every other control here: it
+            // would take the person to the browser mid-deletion (row 76's guard).
+            if (privacyPolicy != null) {
+                Spacer(Modifier.height(28.dp))
+                privacyPolicy(!busy)
             }
 
             Spacer(Modifier.height(28.dp))

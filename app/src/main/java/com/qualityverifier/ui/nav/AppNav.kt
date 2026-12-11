@@ -38,6 +38,7 @@ import com.qualityverifier.ui.main.MainTab
 import com.qualityverifier.ui.profile.ProfileScreen
 import com.qualityverifier.ui.reports.ReportsScreen
 import com.qualityverifier.ui.settings.SettingsScreen
+import com.qualityverifier.ui.privacy.PrivacyPolicyLink
 import com.qualityverifier.ui.auth.RegisterScreen
 import com.qualityverifier.ui.auth.SignInScreen
 import com.qualityverifier.ui.parts.Parts
@@ -334,6 +335,8 @@ fun AppNav() {
                 // The server has already deleted the account by the time this runs; the
                 // view model only reports success after DELETE /v1/account succeeds.
                 onAccountDeleted = accountDeleted,
+                // A shop's owner has no gear menu, so the policy is here (row 83).
+                privacyPolicy = { enabled -> PrivacyPolicyLink(rememberKaguaLabels().privacyPolicy, enabled = enabled) },
             )
         }
 

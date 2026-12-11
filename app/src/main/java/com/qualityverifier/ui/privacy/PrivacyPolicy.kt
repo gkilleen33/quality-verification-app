@@ -37,7 +37,8 @@ import com.qualityverifier.ui.parts.SettingsMenuItem
  * Google Play requires an app to show its privacy policy in the app as well as on its store
  * page, and Kagua showed none. It is one published web page, opened in the phone's browser
  * from two places: a link on the sign-up screen, so it can be read before an account
- * exists, and a row in the Settings menu under Home's gear, for afterwards.
+ * exists, and a row in the Settings menu under Home's gear, for afterwards. A shop's tablet
+ * has no gear menu, so its owner has the link on Account settings instead (row 83).
  *
  * A link and nothing more: no tick box, no terms page and no record that anyone read it.
  * Fundi Bora is not touched; its terms page already carries its privacy text.
@@ -96,11 +97,12 @@ object PrivacyPolicy {
 }
 
 /**
- * "Privacy policy" as a link, for the sign-up screen. On a phone with no browser a tap
- * shows the address under it, which can be selected and copied.
+ * "Privacy policy" as a link, for the sign-up screen and the shop owner's Account settings
+ * (row 83). On a phone with no browser a tap shows the address under it, which can be
+ * selected and copied. [enabled] is false while Account settings is deleting the account.
  */
 @Composable
-fun PrivacyPolicyLink(label: String, modifier: Modifier = Modifier) {
+fun PrivacyPolicyLink(label: String, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val context = LocalContext.current
     var addressShown by rememberSaveable { mutableStateOf(false) }
     // The link is the last thing on a scrolling screen, so the address would appear below
@@ -110,6 +112,7 @@ fun PrivacyPolicyLink(label: String, modifier: Modifier = Modifier) {
     Column(modifier) {
         TextButton(
             onClick = { addressShown = !PrivacyPolicy.open(context) },
+            enabled = enabled,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) { Text(label) }
         if (addressShown) {
