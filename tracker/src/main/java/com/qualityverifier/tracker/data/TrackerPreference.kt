@@ -116,7 +116,7 @@ class TrackerPreference internal constructor(private val prefs: SharedPreference
     }
 
     /**
-     * The sending question's version this phone last asked again and had answered (row 86),
+     * The sending question's version this phone last asked again and had "Not now" to (row 86),
      * or null. A "Not now" leaves the server's older agreement in place, so without this the
      * question would come back at every opening; with it, it comes back only for a later
      * wording, and Settings turns sending on as before.

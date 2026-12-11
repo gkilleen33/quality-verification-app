@@ -74,14 +74,21 @@ class SendingAskedAgainTest {
         takePayment()
 
         // The yes on the sending question: the client sends TrackerConsentText.VERSION with it.
+        // Nothing is recorded on the phone for a yes (TrackerNav records only a "Not now").
         assertEquals(ConsentOutcome.Agreed, repository.agreeToSending())
-        repository.sendingAskedAgainAnswered()
         api.sendAskedAgain = false
 
         assertTrue(prefs.sending)
+        assertNull(prefs.sendingAskedAgainFor)
         repository.push()
         assertEquals(1, api.uploaded.size)
         assertFalse(repository.asksSendingAgain())
+
+        // Another phone still on PesaLog 0.2.0 later records an agreement to the older wording:
+        // this phone asks again rather than send under it.
+        api.sendAskedAgain = true
+        assertTrue(repository.asksSendingAgain())
+        assertFalse(prefs.sending)
     }
 
     @Test
@@ -205,7 +212,14 @@ class SendingAskedAgainTest {
         assertTrue(terms >= 0 && asked > terms)
         assertTrue(opening.contains("Routes.consent(Question.SEND, again = true)"))
 
-        // Answered either way, not asked again for this wording.
-        assertTrue(Regex("""if \(again\) container\.repository\.sendingAskedAgainAnswered\(\)""").containsMatchIn(nav))
+        // Once per opening: a turn of the phone restores the screen rather than opening a fresh one.
+        assertTrue(opening.contains("if (start != Routes.HOME || openingChecked) return@LaunchedEffect"))
+        assertTrue(nav.contains("var openingChecked by rememberSaveable { mutableStateOf(false) }"))
+
+        // "Not now" (sending still off when the screen is done) is remembered; a yes is not.
+        assertTrue(
+            Regex("""if \(again && !container\.repository\.switches\.value\.sending\) \{\s*container\.repository\.sendingAskedAgainAnswered\(\)""")
+                .containsMatchIn(nav),
+        )
     }
 }

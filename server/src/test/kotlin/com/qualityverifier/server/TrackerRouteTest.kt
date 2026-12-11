@@ -1103,7 +1103,7 @@ class TrackerRouteTest {
         val client = world.mountTracker(this)
         client.agreeAsPesaLog020(world)
 
-        // Refused with today's code, so ExpenseLog 0.2.0 turns sending off as it always has.
+        // Refused with today's code, so PesaLog 0.2.0 turns sending off as it always has.
         val upload = client.upload(world, transaction())
         assertEquals(HttpStatusCode.Forbidden, upload.status)
         assertTrue(upload.bodyAsText().contains("tracker_send_required"))

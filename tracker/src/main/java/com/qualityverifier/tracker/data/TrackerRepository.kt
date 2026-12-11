@@ -202,8 +202,9 @@ class TrackerRepository(
     suspend fun asksSendingAgain(): Boolean = asksSendingAgain(api.answers())
 
     /**
-     * The person answered the sending question asked again, yes or "Not now": it is not asked
-     * again for this wording. A yes is recorded by [agreeToSending] as any yes is.
+     * The person said "Not now" to the sending question asked again: it is not asked again for
+     * this wording, and Settings turns sending on. A yes is recorded by [agreeToSending] as any
+     * yes is, and needs nothing here.
      */
     fun sendingAskedAgainAnswered() = prefs.sendingAskedAgain(TrackerConsentText.VERSION)
 

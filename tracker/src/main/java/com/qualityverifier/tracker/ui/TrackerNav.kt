@@ -4,8 +4,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
 import androidx.navigation.NavHostController
@@ -99,15 +102,19 @@ fun TrackerNav() {
 
     // Opening on home with a stored "agreed": ask again, and open the terms screen if PesaLog's
     // terms changed since. Otherwise the sending question, if it is to be asked again (row 86).
-    // Offline, neither: the next opening that reaches the server asks.
+    // Offline, neither: the next opening that reaches the server asks. Once per opening, not
+    // again when the phone turns: the screen it opened is restored, and a fresh copy would drop
+    // a yes still on its way to the server.
+    var openingChecked by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        if (start != Routes.HOME) return@LaunchedEffect
+        if (start != Routes.HOME || openingChecked) return@LaunchedEffect
         when {
             container.terms.status()?.required == true ->
                 navController.navigate(Routes.TERMS) { popUpTo(0) { inclusive = true } }
             runCatching { container.repository.asksSendingAgain() }.getOrDefault(false) ->
                 navController.navigate(Routes.consent(Question.SEND, again = true)) { popUpTo(0) { inclusive = true } }
         }
+        openingChecked = true
     }
 
     /**
@@ -183,8 +190,12 @@ fun TrackerNav() {
                 first = Question.fromId(entry.arguments?.getString("question")),
                 labels = labels,
                 onDone = {
-                    // Answered, yes or "Not now": not asked again for this wording (row 86).
-                    if (again) container.repository.sendingAskedAgainAnswered()
+                    // "Not now" to the question asked again: not asked again for this wording
+                    // (row 86). A yes needs no record: the server holds it, and if an older
+                    // agreement is recorded later, from another phone, this one asks again.
+                    if (again && !container.repository.switches.value.sending) {
+                        container.repository.sendingAskedAgainAnswered()
+                    }
                     when {
                         back -> navController.popBackStack()
                         container.repository.switches.value.reading && !ListenerAccess.isEnabled(context) ->

@@ -72,7 +72,8 @@ data class TrackerDeletion(val transactions: Int, val unreadDays: Int, val sendi
  *
  * **Deletion and uploads never interleave.** Each write below takes a transaction-scoped
  * advisory lock on the account first, and each upload checks, under that lock, that the
- * account's newest `tracker_send` row is still an agreement. A deletion withdraws that
+ * account's newest `tracker_send` row is still an agreement, to a wording still in force
+ * (row 86). A deletion withdraws that
  * agreement under the same lock. So an upload the route let through a moment before the
  * deletion either lands before it, and is deleted, or finds sending withdrawn, and stores
  * nothing; it never lands after the deletion and survives it.
@@ -81,7 +82,8 @@ interface TrackerStore {
     /**
      * Inserts each transaction the account does not hold yet, by network and code. One
      * already held is left as it is, annotations included. Stores nothing once the newest
-     * `tracker_send` row is not an agreement. Returns how many rows were new.
+     * `tracker_send` row is not an agreement to a wording still in force. Returns how many rows
+     * were new.
      */
     suspend fun insertTransactions(userId: String, rows: List<TrackerTransactionRow>): Int
 
