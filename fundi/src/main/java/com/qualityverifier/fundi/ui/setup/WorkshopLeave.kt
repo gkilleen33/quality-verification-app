@@ -72,6 +72,13 @@ class WorkshopLeave(
     private val holdYes: (Boolean) -> Unit,
     /** Stores the answer (`LocationPreference.answer`), as every screen that asks does. */
     private val store: (Boolean) -> Unit,
+    /**
+     * Takes back a stored no, leaving the question unanswered (`LocationPreference.forget`),
+     * when the maker changes it to a yes that is only held. Otherwise a maker who then left
+     * by the phone's Back would keep the no, and Home, which asks only those who have not
+     * answered, would never ask. A stored yes is left as it is.
+     */
+    private val forgetStoredNo: () -> Unit,
     private val leave: (WorkshopExit) -> Unit,
     /** The button that waits for Android's answer. Saved with the page, so a rotation keeps it. */
     private val waiting: () -> WorkshopExit?,
@@ -96,6 +103,9 @@ class WorkshopLeave(
         if (permissionHeld()) {
             onLocate()
         } else if (!boxUp) {
+            // A new box, raised by a chip: no button is waiting on it. One saved from a box
+            // whose answer never came must not leave the page when this one is answered.
+            setWaiting(null)
             show()
         }
     }
@@ -111,6 +121,7 @@ class WorkshopLeave(
             store(yes)
             holdYes(false)
         } else {
+            forgetStoredNo()
             holdYes(true)
         }
     }
@@ -150,8 +161,10 @@ class WorkshopLeave(
         // yes, and no point taken or being taken.
         if (shopWaits(shop())) onPermission(granted)
         // A held yes about assessments needs no box of its own once the shop's has been
-        // granted. Refused, it stays held, and Next asks about it, as its chip used to.
-        if (granted && yesHeld()) {
+        // granted. Nor when Next or Skip was pressed while the shop's box was up: the page
+        // is about to leave, the yes is the maker's answer, and Android has just been asked.
+        // Refused with no button waiting, it stays held, and Next asks about it.
+        if (yesHeld() && (granted || waiting() != null)) {
             store(true)
             holdYes(false)
         }
@@ -233,6 +246,7 @@ fun rememberWorkshopLeave(
             yesHeld = { yesHeld },
             holdYes = { yesHeld = it },
             store = { yes -> currentAssess?.answer(yes) },
+            forgetStoredNo = { currentAssess?.takeIf { it.answered && !it.records }?.forget() },
             leave = { exit -> if (exit == WorkshopExit.NEXT) currentOnNext() else currentOnSkip() },
             waiting = { waiting },
             setWaiting = { waiting = it },

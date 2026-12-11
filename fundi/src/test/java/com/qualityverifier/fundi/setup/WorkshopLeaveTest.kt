@@ -60,6 +60,8 @@ class WorkshopLeaveTest {
             yesHeld = { saved.yesHeld },
             holdYes = { saved.yesHeld = it },
             store = { yes -> phone.storedAnswer = yes; phone.events += "stored $yes" },
+            // As the glue does: only a stored no is taken back.
+            forgetStoredNo = { if (phone.storedAnswer == false) phone.storedAnswer = null },
             leave = { exit -> phone.left += exit; phone.events += "left by $exit" },
             waiting = { saved.waiting },
             setWaiting = { saved.waiting = it },
@@ -175,6 +177,65 @@ class WorkshopLeaveTest {
 
         assertNull("stored before Android was asked", phone.storedAnswer)
         assertTrue(phone.boxes.isEmpty())
+    }
+
+    @Test
+    fun `row 78 - a no changed to a yes and left by the phone's Back leaves the question unanswered`() {
+        // No is stored at once. Changed to yes on a phone without the permission, the yes is
+        // held; if the maker then leaves by Back, a kept "no" would be an answer they took
+        // back, and Home would never ask.
+        val phone = Phone()
+        val page = Page(phone)
+
+        page.leave.answerAssessments(false)
+        assertEquals(false, phone.storedAnswer)
+        page.leave.answerAssessments(true)
+
+        assertNull("the no they took back is still stored", phone.storedAnswer)
+    }
+
+    @Test
+    fun `row 78 - a stored yes is not taken back by choosing yes again`() {
+        val phone = Phone().apply { storedAnswer = true }
+        val page = Page(phone)
+
+        page.leave.answerAssessments(true)
+
+        assertEquals(true, phone.storedAnswer)
+    }
+
+    @Test
+    fun `row 78 - a yes held while the shop's box is refused is still stored when the held Next leaves`() {
+        // Yes about assessments (held), then the shop's chip raises the box, then Next before
+        // the box is answered. Refused, the page leaves by that Next, and the yes with it.
+        val phone = Phone()
+        val page = Page(phone)
+        page.leave.answerAssessments(true)
+        page.yesToShopPoint()
+        page.leave.tap(WorkshopExit.NEXT)
+
+        page.android(granted = false)
+
+        assertEquals(listOf(WorkshopExit.NEXT), phone.left)
+        assertEquals("the maker's yes was dropped", true, phone.storedAnswer)
+    }
+
+    @Test
+    fun `row 78 - a button left waiting by a box that never answered does not fire on a later box`() {
+        // Next raised a box, the page was rebuilt, and that box's answer never came. Later the
+        // maker taps the shop's chip and answers Android: the page must stay, since nobody
+        // has pressed Next for this box.
+        val phone = Phone()
+        val before = Page(phone)
+        before.leave.answerAssessments(true)
+        before.leave.tap(WorkshopExit.NEXT)
+
+        val after = Page(phone, before.saved)
+        after.yesToShopPoint()
+        after.android(granted = true)
+
+        assertTrue("the page left without a tap on Next", phone.left.isEmpty())
+        assertTrue(phone.shop.locating)
     }
 
     @Test
@@ -418,6 +479,7 @@ class WorkshopLeaveTest {
             yesHeld = { saved.yesHeld },
             holdYes = { saved.yesHeld = it },
             store = {},
+            forgetStoredNo = {},
             leave = { left += it },
             waiting = { saved.waiting },
             setWaiting = { saved.waiting = it },
