@@ -1,0 +1,24 @@
+[Unit]
+Description=Delete pre-deploy database dumps older than 2 days
+Documentation=file:///opt/kagua/README
+
+[Service]
+Type=oneshot
+User=postgres
+# Each deploy writes a full dump of the database to /var/backups/kagua before it changes
+# anything (tools/deploy.sh), and holds every account as it was that day, deleted ones
+# included. A dump is needed only to go back from a failed deploy, which happens on the day;
+# a fault found later is restored from a daily disk snapshot. So dumps older than 2 days go
+# (release scope row 92; Nathan, 15 December 2026).
+#
+# 2,880 minutes is 2 days. find's -mtime +2 would mean 3 days or more, because it counts whole
+# days and drops the fraction. Only pre-deploy-*.dump: the jars and app-versions files saved
+# beside them hold no personal data and stay. postgres owns the folder (tools/deploy.sh) and
+# wrote the dumps, so it needs no other right; the file system is otherwise read-only to it.
+ExecStart=/usr/bin/find /var/backups/kagua -maxdepth 1 -type f -name "pre-deploy-*.dump" -mmin +2880 -print -delete
+NoNewPrivileges=yes
+ProtectSystem=strict
+# "-": a missing folder fails the find, in the journal, rather than the unit's setup.
+ReadWritePaths=-/var/backups/kagua
+ProtectHome=yes
+PrivateTmp=yes
