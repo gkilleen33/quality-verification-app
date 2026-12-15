@@ -2,6 +2,7 @@ package com.qualityverifier.ui.home
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -127,11 +128,15 @@ fun HomeScreen(
                     PrivacyPolicy.menuTap(context, closeMenu = { menuOpen = false }) { policyAddressShown = it }
                 },
             ),
-            // What the Profile screen said under "Account", and its version line.
+            // What the Profile screen said under "Account", and its version line. The menu
+            // puts the foot in a Box, which stacks its children, so the Column lays them out
+            // one under the other; without it the version printed over the notice.
             foot = {
-                Text(authLabels.humanReviewNotice, style = lineStyle, color = Parts.Muted)
-                Spacer(Modifier.height(8.dp))
-                Text(words.version(BuildConfig.VERSION_NAME), style = lineStyle, color = Parts.Muted)
+                Column {
+                    Text(authLabels.humanReviewNotice, style = lineStyle, color = Parts.Muted)
+                    Spacer(Modifier.height(8.dp))
+                    Text(words.version(BuildConfig.VERSION_NAME), style = lineStyle, color = Parts.Muted)
+                }
             },
         )
     }
