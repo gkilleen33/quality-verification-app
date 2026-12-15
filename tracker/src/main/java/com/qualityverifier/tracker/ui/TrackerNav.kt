@@ -10,6 +10,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.navigation.NavHostController
@@ -131,10 +132,18 @@ fun TrackerNav() {
         scope.launch {
             var answers: QuestionAnswers? = null
             for (attempt in 1..ANSWER_TRIES) {
-                answers = runCatching { container.repository.adoptServerAnswers() }.getOrNull()
+                answers = try {
+                    container.repository.adoptServerAnswers()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
                 if (answers != null) break
                 if (attempt < ANSWER_TRIES) delay(attempt * ANSWER_RETRY_MILLIS)
             }
+            // Signed out, or gone elsewhere, while the answers were read: nothing to move on from.
+            if (navController.currentDestination?.route != Routes.TERMS) return@launch
             val next = when (
                 AfterTerms.next(
                     answers = answers,

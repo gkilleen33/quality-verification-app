@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -44,14 +45,17 @@ class WithdrawalBeforeTermsTest {
     private val repository = TrackerRepository(FakeDao(), prefs, api, now = { 1_765_800_000_000 })
 
     /** The terms routes; records which withdrawals the server held when the agreement arrived. */
-    private class Terms(private val withdrawnSoFar: () -> List<String>) : TermsApi {
+    private class Terms(
+        private val outcome: AgreeOutcome = AgreeOutcome.Agreed,
+        private val withdrawnSoFar: () -> List<String> = { emptyList() },
+    ) : TermsApi {
         var withdrawnAtAgreement: List<String>? = null
 
         override suspend fun status(): TermsInfo? = null
         override suspend fun text(path: String): ByteArray? = null
         override suspend fun agree(version: String, language: String, sha256: String): AgreeOutcome {
             withdrawnAtAgreement = withdrawnSoFar()
-            return AgreeOutcome.Agreed
+            return outcome
         }
         override suspend fun withdraw(): WithdrawOutcome = WithdrawOutcome.Withdrawn
     }
@@ -75,7 +79,7 @@ class WithdrawalBeforeTermsTest {
         assertTrue(TrackerPreference.SEND in prefs.pendingWithdrawals)
         api.online = true
 
-        val terms = Terms { api.withdrawn.toList() }
+        val terms = Terms(withdrawnSoFar = { api.withdrawn.toList() })
         val model = TermsViewModel(terms, bundled = { null }, beforeAgreeing = { repository.sendWithdrawals() })
         model.agree(ready())
         advanceUntilIdle()
@@ -84,5 +88,23 @@ class WithdrawalBeforeTermsTest {
         assertEquals(listOf("tracker_send"), terms.withdrawnAtAgreement)
         assertTrue(prefs.pendingWithdrawals.isEmpty())
         assertTrue(model.done.value)
+    }
+
+    @Test
+    fun `row 96 - the terms screen stays busy after the agreement until ExpenseLog moves on`() = runTest(dispatcher) {
+        // Agreed: the next screen reads the server's answers first, perhaps three times, and
+        // Continue must not send the agreement again meanwhile.
+        val agreed = TermsViewModel(Terms(), bundled = { null })
+        agreed.agree(ready())
+        advanceUntilIdle()
+        assertTrue(agreed.done.value)
+        assertTrue(agreed.busy.value)
+
+        // Not sent: the screen is ready to try again, as before.
+        val offline = TermsViewModel(Terms(outcome = AgreeOutcome.Offline), bundled = { null })
+        offline.agree(ready())
+        advanceUntilIdle()
+        assertFalse(offline.done.value)
+        assertFalse(offline.busy.value)
     }
 }

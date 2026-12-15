@@ -25,6 +25,11 @@ class AfterTermsTest {
             AfterTerms.HOME,
             AfterTerms.next(agreedBoth, bothOn, asksSendingAgain = false, accessEnabled = true),
         )
+        // An agreement to an older sending wording (row 86) is still asked again, before access.
+        assertEquals(
+            AfterTerms.SEND_QUESTION_AGAIN,
+            AfterTerms.next(agreedBoth, bothOn, asksSendingAgain = true, accessEnabled = false),
+        )
         // Sending turned off earlier stays off, and still no question.
         assertEquals(
             AfterTerms.ACCESS,

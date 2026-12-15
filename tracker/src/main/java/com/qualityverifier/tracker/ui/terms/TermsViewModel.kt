@@ -139,10 +139,14 @@ class TermsViewModel(
         _busy.value = true
         viewModelScope.launch {
             _message.value = null
+            var agreed = false
             try {
                 beforeAgreeing()
                 when (api.agree(ready.version, ready.language, ready.sha256)) {
-                    AgreeOutcome.Agreed -> _done.value = true
+                    AgreeOutcome.Agreed -> {
+                        agreed = true
+                        _done.value = true
+                    }
                     AgreeOutcome.TextChanged -> {
                         _message.value = labels.textChanged
                         reload(ready.language)
@@ -151,7 +155,10 @@ class TermsViewModel(
                     AgreeOutcome.Failed -> _message.value = labels.sendFailed
                 }
             } finally {
-                _busy.value = false
+                // Agreed: the button stays busy until ExpenseLog moves on, which first reads the
+                // server's answers, trying again if it must (row 96), so the agreement is not
+                // sent twice from a screen that looks ready.
+                if (!agreed) _busy.value = false
             }
         }
     }

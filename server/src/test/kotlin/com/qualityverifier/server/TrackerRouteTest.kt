@@ -1276,6 +1276,79 @@ class TrackerRouteTest {
         }
 
     @Test
+    fun `row 96 - an account that turned sending off under the 2026-12-11 terms keeps it off under the new ones`() =
+        testApplication {
+            val world = TermsWorld()
+            val client = world.mountTracker(this)
+            // Where an ExpenseLog 0.3.0 account stands at the deploy: the 2026-12-11 terms, both
+            // questions agreed at their label, then sending turned off in Settings.
+            fun agreement(version: String, sha: String) = Agreement(Audience.FUNDI, version, TermsLanguage.ENGLISH, sha, 3)
+            val oldTerms = agreement("2026-12-11", "8caf3e7ef74d3231ad7d7ec98f5cbc4c4685b89a2848f0c1a2daa3169a6f5ae5")
+            listOf(ConsentKind.TRACKER_TERMS, ConsentKind.TRACKER_TRANSFER).forEach {
+                world.consents.rows += FakeConsentStore.Row(world.fundi.id, it, ConsentAction.AGREED, oldTerms)
+            }
+            listOf(ConsentKind.TRACKER_READ, ConsentKind.TRACKER_SEND).forEach { kind ->
+                val sha = TrackerConsentText.published.getValue(Triple(kind.id, TrackerConsentText.VERSION, "en"))
+                world.consents.rows += FakeConsentStore.Row(
+                    world.fundi.id, kind, ConsentAction.AGREED, agreement(TrackerConsentText.VERSION, sha),
+                )
+            }
+            world.consents.rows += FakeConsentStore.Row(world.fundi.id, ConsentKind.TRACKER_SEND, ConsentAction.WITHDRAWN, null)
+
+            assertEquals(HttpStatusCode.NoContent, client.agreeToTrackerTerms(world).status)
+
+            assertEquals(ConsentAction.WITHDRAWN, world.consents.rows.last { it.kind == ConsentKind.TRACKER_SEND }.action)
+            assertEquals(
+                TrackerConsentText.TERMS_VERSION,
+                world.consents.rows.last { it.kind == ConsentKind.TRACKER_READ }.agreement?.version,
+            )
+            assertEquals(HttpStatusCode.Forbidden, client.upload(world, transaction()).status)
+        }
+
+    @Test
+    fun `row 96 - an account that stopped reading and never agreed to send gets neither from the terms`() =
+        testApplication {
+            val world = TermsWorld()
+            val client = world.mountTracker(this)
+            // Agreed to read under 0.3.0, never to send, then stopped reading: no sending row at
+            // all, so only reading's newest row keeps sending from being recorded.
+            val sha = TrackerConsentText.published.getValue(Triple("tracker_read", TrackerConsentText.VERSION, "en"))
+            world.consents.rows += FakeConsentStore.Row(
+                world.fundi.id, ConsentKind.TRACKER_READ, ConsentAction.AGREED,
+                Agreement(Audience.FUNDI, TrackerConsentText.VERSION, TermsLanguage.ENGLISH, sha, 3),
+            )
+            world.consents.rows += FakeConsentStore.Row(world.fundi.id, ConsentKind.TRACKER_READ, ConsentAction.WITHDRAWN, null)
+            val before = world.consents.rows.size
+
+            assertEquals(HttpStatusCode.NoContent, client.agreeToTrackerTerms(world).status)
+
+            assertEquals(
+                listOf(ConsentKind.TRACKER_TERMS, ConsentKind.TRACKER_TRANSFER),
+                world.consents.rows.drop(before).map { it.kind },
+            )
+            assertTrue(world.consents.rows.none { it.kind == ConsentKind.TRACKER_SEND })
+        }
+
+    @Test
+    fun `row 96 - accepting the terms takes the lock a deletion takes`() {
+        // The two must queue on one key, or a portal deletion and an acceptance could interleave
+        // (rows 89 and 96). Read from the sources: the tests have no database.
+        val lock = "prepareStatement(\"select pg_advisory_xact_lock(hashtextextended(?, 0))\")"
+        val key = "setString(1, \"tracker:\$userId\")"
+        listOf(
+            "src/main/kotlin/com/qualityverifier/server/terms/ConsentStore.kt",
+            "src/main/kotlin/com/qualityverifier/server/tracker/TrackerStore.kt",
+        ).forEach { path ->
+            val source = java.io.File(path).readText()
+            assertTrue("$path does not take the lock", source.contains(lock))
+            assertTrue("$path locks another key", source.contains(key))
+        }
+        val agree = java.io.File("src/main/kotlin/com/qualityverifier/server/terms/ConsentStore.kt").readText()
+            .substringAfter("override suspend fun agreeTrackerTerms")
+        assertTrue("agreeTrackerTerms inserts before it locks", agree.indexOf(lock) in 0 until agree.indexOf("insert into consents"))
+    }
+
+    @Test
     fun `row 96 - a sending withdrawal made from the portal is not undone by accepting new terms`() = testApplication {
         val world = TermsWorld()
         val client = world.mountTracker(this)
