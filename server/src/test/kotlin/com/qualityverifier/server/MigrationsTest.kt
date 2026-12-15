@@ -500,6 +500,29 @@ class MigrationsTest {
         )
     }
 
+    /**
+     * The portal's withdrawal of sending names no app version (row 89, V46), and nothing else
+     * may go without one. The CHECK's first branch names IS NOT NULL because a CHECK passes when
+     * its test is unknown; V46's self-test proves the four cases on a database.
+     */
+    @Test
+    fun `row 89 - V46 allows an empty app version on a withdrawal of sending only`() {
+        val text = sqlOf(files.first { it.name == "V46__portal_sending_withdrawal.sql" })
+        assertTrue(
+            "V46 does not make consents.app_version optional",
+            text.contains("ALTER TABLE consents ALTER COLUMN app_version DROP NOT NULL;"),
+        )
+        assertTrue(
+            "V46's CHECK is not the one plan v2 section 12 gives",
+            text.contains(
+                "ALTER TABLE consents ADD CONSTRAINT consents_app_version_positive CHECK ((app_version IS NOT NULL AND app_version > 0) " +
+                    "OR (app_version IS NULL AND action = 'withdrawn' AND kind = 'tracker_send'));",
+            ),
+        )
+        val later = files.filter { versionOf(it) > 46 && sqlOf(it).contains("consents_app_version_positive") }
+        assertTrue("a migration after V46 changes the CHECK: ${later.map { it.name }}", later.isEmpty())
+    }
+
     @Test
     fun `versions are sequential with no gaps or repeats`() {
         // A gap usually means a file was renamed and the old version is still recorded in

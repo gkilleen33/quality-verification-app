@@ -107,8 +107,19 @@ class FakeTrackerStore : TrackerStore {
         days.forEach { unread[Triple(userId, it.network, it.day)] = it }
     }
 
-    override suspend fun deleteAll(userId: String, audience: Audience, appVersion: Int): TrackerDeletion {
-        val withdrawn = consents?.withdraw(userId, audience, ConsentKind.TRACKER_SEND, appVersion) == true
+    /** The app version each deletion was given: the app's build, or null from the portal (row 89). */
+    val deletionAppVersions = mutableListOf<Int?>()
+
+    override suspend fun deleteAll(userId: String, audience: Audience, appVersion: Int?): TrackerDeletion {
+        deletionAppVersions += appVersion
+        // The same rule as ConsentStore.withdraw, written here because a withdrawal from the
+        // portal has no app version to pass it (V46).
+        val withdrawn = consents?.let { store ->
+            val newest = store.rows.lastOrNull { it.userId == userId && it.kind == ConsentKind.TRACKER_SEND }
+            (newest?.action == ConsentAction.AGREED).also { agreed ->
+                if (agreed) store.rows += FakeConsentStore.Row(userId, ConsentKind.TRACKER_SEND, ConsentAction.WITHDRAWN, null)
+            }
+        } == true
         val gone = transactions.keys.filter { it.userId == userId }
         val days = unread.keys.filter { it.first == userId }
         gone.forEach { transactions.remove(it); annotations.remove(it) }

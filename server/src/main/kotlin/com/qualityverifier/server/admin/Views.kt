@@ -408,6 +408,8 @@ fun HTML.usersPage(
     quality: Map<String, List<QualityRecord.Piece>> = emptyMap(),
     /** Which app is being shown, or null for both. */
     audience: Audience? = null,
+    /** Whether live Fundi Bora rows offer "Delete ExpenseLog records" (row 89). */
+    expenseLog: Boolean = false,
 ) =
     page("Users", session, "users") {
         subtitle("Everyone with an account, newest first.")
@@ -496,6 +498,13 @@ fun HTML.usersPage(
                                 span("muted") { +"—" }
                             } else {
                                 a(href = "/admin/users/${user.id}/delete") { +"Delete account" }
+                                // Row 89: ExpenseLog signs in with Fundi Bora accounts only.
+                                if (expenseLog && user.audience == Audience.FUNDI) {
+                                    br()
+                                    a(href = "/admin/users/${user.id}/delete-expenselog-records") {
+                                        +"Delete ExpenseLog records"
+                                    }
+                                }
                             }
                         }
                     }
@@ -561,6 +570,37 @@ fun HTML.deleteAccountPage(session: AdminSession, account: AccountForDeletion, a
         }
     }
 }
+
+/**
+ * The confirmation page for deleting an account's ExpenseLog records (row 89). The account
+ * stays; the phone keeps its payments, since nothing tells it.
+ */
+fun HTML.deleteExpenseLogPage(session: AdminSession, account: AccountForDeletion, answer: DeletionAnswer) {
+    val user = account.user
+    page("Delete this account's ExpenseLog records", session, "users") {
+        if (answer.problems.isNotEmpty()) errorBox((answer.problems + "Nothing was deleted.").joinToString(" "))
+        div("card") {
+            p { +"App: ${appName(user.audience)} · Name: ${user.name ?: "—"} · Number: ${numberLine(user)}" }
+            p {
+                +"The server holds ${expenseLogCounts(account.expenseLogPayments, account.expenseLogDailyCounts)} "
+                +"for this account. Deleting removes them and turns sending off. The account stays. "
+                +"ExpenseLog keeps the payments on the person's phone."
+            }
+            confirmationForm(
+                "/admin/users/${user.id}/delete-expenselog-records", session, "ExpenseLog", answer,
+                "Delete ExpenseLog records",
+            )
+        }
+    }
+}
+
+/**
+ * "212 ExpenseLog payments and 14 daily counts" (row 89), as ExpenseLog itself calls them: a
+ * daily count is one day's count, for one network, of money messages it could not read.
+ */
+fun expenseLogCounts(payments: Int, dailyCounts: Int): String =
+    "$payments ExpenseLog ${if (payments == 1) "payment" else "payments"} and " +
+        "$dailyCounts ${if (dailyCounts == 1) "daily count" else "daily counts"}"
 
 /**
  * The Number line of a Delete page. A Fundi Bora account's Kagua shop (V43, row 53) has no

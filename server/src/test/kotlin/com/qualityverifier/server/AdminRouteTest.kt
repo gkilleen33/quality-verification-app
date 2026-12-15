@@ -21,6 +21,19 @@ import com.qualityverifier.server.admin.TrustedDevice
 import com.qualityverifier.server.admin.UserRow
 import com.qualityverifier.server.auth.Passwords
 import com.qualityverifier.server.blobs.BlobStore
+import com.qualityverifier.domain.MobileMoneyNetwork
+import com.qualityverifier.domain.MpesaDirection
+import com.qualityverifier.domain.MpesaType
+import com.qualityverifier.server.terms.Agreement
+import com.qualityverifier.server.terms.ConsentAction
+import com.qualityverifier.server.terms.ConsentKind
+import com.qualityverifier.server.tracker.TrackerDeletion
+import com.qualityverifier.server.terms.TermsLanguage
+import com.qualityverifier.server.tracker.TrackerTransactionRow
+import com.qualityverifier.server.tracker.TrackerUnreadDay
+import com.qualityverifier.text.TrackerConsentText
+import java.math.BigDecimal
+import java.time.LocalDate
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.cookies.HttpCookies
 import io.ktor.client.request.forms.submitForm
@@ -1312,6 +1325,212 @@ class AdminRouteTest {
             .forEach { assertFalse("'$it' is not phone-shaped", com.qualityverifier.server.routes.isPhoneShaped(it)) }
     }
 
+    // ------------------------------------------------------------------ row 89: ExpenseLog records
+
+    @Test
+    fun `row 89 - an admin deletes a user's ExpenseLog records`() = testApplication {
+        val store = FakeAdminStore()
+        val expenseLog = ExpenseLogWorld()
+        expenseLog.sending(FUNDI_ID)
+        val app = withAdmin(store, expenseLog = expenseLog)
+        app.signIn()
+
+        val page = app.get("/admin/users/$FUNDI_ID/delete-expenselog-records").bodyAsText()
+        val response = app.deleteExpenseLog(FUNDI_ID, "ExpenseLog", "message", app.csrfToken())
+
+        assertTrue(page, page.contains("The server holds 212 ExpenseLog payments and 14 daily counts for this account."))
+        assertEquals(HttpStatusCode.OK, response.status)
+        // Once, from the portal, with no app version (V46).
+        assertEquals(listOf<Int?>(null), expenseLog.records.deletionAppVersions)
+        assertEquals(FUNDI_ID to TrackerDeletion(2, 1, sendingWithdrawn = true), expenseLog.records.deletions.single())
+        val line = store.audits.single { it.action == "delete-expenselog-records" }
+        assertEquals(FUNDI_ID, line.target)
+        assertEquals("transactions=2; unread_days=1; sending_withdrawn=true; confirmed_by=message", line.detail)
+        val body = response.bodyAsText()
+        assertTrue(
+            body,
+            body.contains("Deleted 2 ExpenseLog payments and 1 daily count, and turned sending off. The account was not changed."),
+        )
+        // The account itself is untouched.
+        assertTrue(store.accountsDeleted.isEmpty())
+    }
+
+    @Test
+    fun `row 89 - without a CSRF token nothing is deleted`() = testApplication {
+        val store = FakeAdminStore()
+        val expenseLog = ExpenseLogWorld()
+        expenseLog.sending(FUNDI_ID)
+        val app = withAdmin(store, expenseLog = expenseLog)
+        app.signIn()
+
+        val response = app.deleteExpenseLog(FUNDI_ID, "ExpenseLog", "call", csrf = null)
+
+        assertEquals(HttpStatusCode.Forbidden, response.status)
+        assertTrue(expenseLog.records.deletions.isEmpty())
+        assertTrue(store.audits.any { it.action == "csrf-rejected" })
+        assertFalse(store.audits.any { it.action == "delete-expenselog-records" })
+    }
+
+    @Test
+    fun `row 89 - ExpenseLog typed in any capitals passes, and another word is refused`() = testApplication {
+        val store = FakeAdminStore()
+        val expenseLog = ExpenseLogWorld()
+        val app = withAdmin(store, expenseLog = expenseLog)
+        app.signIn()
+        val csrf = app.csrfToken()
+
+        for (typed in listOf("Fundi Bora", "expense log", "")) {
+            val refused = app.deleteExpenseLog(FUNDI_ID, typed, "call", csrf)
+            assertEquals("for '$typed'", HttpStatusCode.BadRequest, refused.status)
+            val body = refused.bodyAsText()
+            assertTrue(body, body.contains("Type ExpenseLog to confirm. Nothing was deleted."))
+            assertTrue("the page again", body.contains("ExpenseLog records"))
+        }
+        assertTrue(expenseLog.records.deletions.isEmpty())
+
+        val passed = app.deleteExpenseLog(FUNDI_ID, " expenselog ", "call", csrf)
+
+        assertEquals(HttpStatusCode.OK, passed.status)
+        assertEquals(1, expenseLog.records.deletions.size)
+    }
+
+    @Test
+    fun `row 89 - the confirmation method is required`() = testApplication {
+        val store = FakeAdminStore()
+        val expenseLog = ExpenseLogWorld()
+        val app = withAdmin(store, expenseLog = expenseLog)
+        app.signIn()
+        val csrf = app.csrfToken()
+
+        val none = app.deleteExpenseLog(FUNDI_ID, "ExpenseLog", null, csrf)
+        val email = app.deleteExpenseLog(FUNDI_ID, "ExpenseLog", "email", csrf)
+
+        for (response in listOf(none, email)) {
+            assertEquals(HttpStatusCode.BadRequest, response.status)
+            assertTrue(response.bodyAsText().contains("Choose how the request was confirmed. Nothing was deleted."))
+        }
+        assertTrue(expenseLog.records.deletions.isEmpty())
+        assertFalse(store.audits.any { it.action == "delete-expenselog-records" })
+
+        app.deleteExpenseLog(FUNDI_ID, "ExpenseLog", "internal", csrf)
+
+        val detail = store.audits.single { it.action == "delete-expenselog-records" }.detail.orEmpty()
+        assertTrue(detail, detail.endsWith("confirmed_by=internal"))
+    }
+
+    @Test
+    fun `row 89 - a Kagua row has no ExpenseLog link, and the route refuses it`() = testApplication {
+        val store = FakeAdminStore()
+        val expenseLog = ExpenseLogWorld()
+        val app = withAdmin(store, expenseLog = expenseLog)
+        app.signIn()
+        val csrf = app.csrfToken()
+
+        val list = app.get("/admin/users").bodyAsText()
+
+        assertTrue(list, list.contains("/admin/users/$FUNDI_ID/delete-expenselog-records"))
+        assertFalse(list, list.contains("/admin/users/$CUSTOMER_ID/delete-expenselog-records"))
+        assertFalse(list, list.contains("/admin/users/$SHOP_ID/delete-expenselog-records"))
+        for (id in listOf(CUSTOMER_ID, SHOP_ID)) {
+            val page = app.get("/admin/users/$id/delete-expenselog-records")
+            val post = app.deleteExpenseLog(id, "ExpenseLog", "call", csrf)
+            for (response in listOf(page, post)) {
+                assertEquals("for $id", HttpStatusCode.BadRequest, response.status)
+                assertTrue(response.bodyAsText().contains("ExpenseLog uses Fundi Bora accounts only. Nothing was deleted."))
+            }
+        }
+        assertTrue(expenseLog.records.deletions.isEmpty())
+    }
+
+    @Test
+    fun `row 89 - a deleted account's ExpenseLog records are not deleted again`() = testApplication {
+        val store = FakeAdminStore()
+        val expenseLog = ExpenseLogWorld()
+        val app = withAdmin(store, expenseLog = expenseLog)
+        app.signIn()
+        val csrf = app.csrfToken()
+        app.deleteAccount(FUNDI_ID, "Fundi Bora", "call", csrf)
+
+        val page = app.get("/admin/users/$FUNDI_ID/delete-expenselog-records")
+        val post = app.deleteExpenseLog(FUNDI_ID, "ExpenseLog", "call", csrf)
+
+        for (response in listOf(page, post)) {
+            assertEquals(HttpStatusCode.Conflict, response.status)
+            assertTrue(response.bodyAsText().contains("That account was deleted; its ExpenseLog records went with it."))
+        }
+        assertTrue(expenseLog.records.deletions.isEmpty())
+        assertFalse(app.get("/admin/users").bodyAsText().contains("/admin/users/$FUNDI_ID/delete-expenselog-records"))
+    }
+
+    @Test
+    fun `row 89 - the withdrawal leaves the phone unable to send until the person agrees again`() = testApplication {
+        val store = FakeAdminStore()
+        val expenseLog = ExpenseLogWorld()
+        expenseLog.sending(FUNDI_ID)
+        val gate = expenseLog.world.gate
+        val app = withAdmin(store, expenseLog = expenseLog)
+        app.signIn()
+
+        // Read once, so the consent check holds the answer in its cache. The clock does not
+        // move, so only the route's forget can make the next read see the withdrawal.
+        assertTrue(gate.trackerSendingInForce(FUNDI_ID))
+
+        app.deleteExpenseLog(FUNDI_ID, "ExpenseLog", "call", app.csrfToken())
+
+        assertFalse("the route must clear the cached answer", gate.trackerSendingInForce(FUNDI_ID))
+        // Nothing turns sending back on but a new agreement, which the app's own route records.
+        expenseLog.world.consents.agree(
+            FUNDI_ID,
+            Agreement(Audience.FUNDI, TrackerConsentText.VERSION, TermsLanguage.ENGLISH, "a".repeat(64), 4),
+            listOf(ConsentKind.TRACKER_SEND),
+        )
+        gate.forget(FUNDI_ID)
+        assertTrue(gate.trackerSendingInForce(FUNDI_ID))
+    }
+
+    @Test
+    fun `row 89 - a second deletion removes nothing and records zero counts`() = testApplication {
+        val store = FakeAdminStore()
+        val expenseLog = ExpenseLogWorld()
+        expenseLog.sending(FUNDI_ID)
+        val app = withAdmin(store, expenseLog = expenseLog)
+        app.signIn()
+        val csrf = app.csrfToken()
+
+        app.deleteExpenseLog(FUNDI_ID, "ExpenseLog", "call", csrf)
+        val again = app.deleteExpenseLog(FUNDI_ID, "ExpenseLog", "call", csrf)
+
+        assertEquals(HttpStatusCode.OK, again.status)
+        assertEquals(TrackerDeletion(0, 0, sendingWithdrawn = false), expenseLog.records.deletions[1].second)
+        // One withdrawal, not two.
+        assertEquals(
+            1,
+            expenseLog.world.consents.rows.count { it.kind == ConsentKind.TRACKER_SEND && it.action == ConsentAction.WITHDRAWN },
+        )
+        assertTrue(
+            again.bodyAsText().contains(
+                "Deleted 0 ExpenseLog payments and 0 daily counts. Sending was already off. The account was not changed.",
+            ),
+        )
+        assertEquals(
+            "transactions=0; unread_days=0; sending_withdrawn=false; confirmed_by=call",
+            store.audits.filter { it.action == "delete-expenselog-records" }[1].detail,
+        )
+    }
+
+    @Test
+    fun `row 89 - without ExpenseLog's store the portal offers no ExpenseLog action`() = testApplication {
+        // A server with no database has neither the store nor the consent check.
+        val app = withAdmin(FakeAdminStore())
+        app.signIn()
+
+        val list = app.get("/admin/users").bodyAsText()
+        val page = app.get("/admin/users/$FUNDI_ID/delete-expenselog-records")
+
+        assertFalse(list, list.contains("delete-expenselog-records"))
+        assertEquals(HttpStatusCode.NotFound, page.status)
+    }
+
     @Test
     fun `the assessment list can be filtered to evaluators`() = testApplication {
         val store = FakeAdminStore()
@@ -1615,12 +1834,16 @@ class AdminRouteTest {
         blobs: BlobStore = BlobStore(folder.newFolder()),
         feedback: FeedbackStore = FakeFeedback(),
         apiKeys: FakeApiKeyStore = FakeApiKeyStore(),
+        /** ExpenseLog's records and the terms, for row 89; production passes module's own. */
+        expenseLog: ExpenseLogWorld? = null,
     ): HttpClient {
         application {
             module(
                 version = "test",
                 database = null,
                 admin = Admin(store, blobs, feedback, apiKeys, FakeApiStore(), "a-signing-key-long-enough-to-be-real", secureCookie = false),
+                terms = expenseLog?.world?.terms,
+                tracker = expenseLog?.tracker,
             )
         }
         return createClient {
@@ -1647,6 +1870,53 @@ class AdminRouteTest {
         val csrf = csrfToken()
         submitForm("/admin/logout", parameters { append("csrf", csrf) })
     }
+
+    /**
+     * ExpenseLog's records and consents as row 89 needs them: the fake store, the terms world
+     * whose consent check it shares, and the bundle `module` takes.
+     */
+    private class ExpenseLogWorld {
+        val world = TermsWorld()
+        val records = FakeTrackerStore().also { it.consents = world.consents }
+        val tracker = Tracker(records, null)
+
+        /** [userId] agreed to read and send under the wording in force, with two payments and one daily count held. */
+        suspend fun sending(userId: String) {
+            world.consents.agree(
+                userId,
+                Agreement(Audience.FUNDI, TrackerConsentText.VERSION, TermsLanguage.ENGLISH, "a".repeat(64), 3),
+                listOf(ConsentKind.TRACKER_READ, ConsentKind.TRACKER_SEND),
+            )
+            listOf("SKA1B2C3D4", "SKA1B2C3D5").forEach { code ->
+                records.transactions[FakeTrackerStore.Key(userId, MobileMoneyNetwork.MPESA, code)] =
+                    TrackerTransactionRow(
+                        network = MobileMoneyNetwork.MPESA, code = code, direction = MpesaDirection.OUT,
+                        type = MpesaType.SEND, amountKes = BigDecimal("1500.00"), feeKes = null,
+                        balanceAfterKes = null, occurredAtMillis = 1_762_934_400_000, counterparty = null,
+                        counterpartyNameCode = null, counterpartyMaskedCode = null, parserVersion = 1,
+                        appVersion = 3,
+                    )
+            }
+            val day = LocalDate.of(2026, 12, 1)
+            records.unread[Triple(userId, MobileMoneyNetwork.MPESA, day)] =
+                TrackerUnreadDay(MobileMoneyNetwork.MPESA, day, unread = 2, parserVersion = 1, appVersion = 3)
+        }
+    }
+
+    /** Posts row 89's form. A null leaves that field out of the form. */
+    private suspend fun HttpClient.deleteExpenseLog(
+        id: String,
+        typed: String?,
+        confirmedBy: String?,
+        csrf: String?,
+    ) = submitForm(
+        "/admin/users/$id/delete-expenselog-records",
+        parameters {
+            csrf?.let { append("csrf", it) }
+            typed?.let { append("confirm", it) }
+            confirmedBy?.let { append("confirmed_by", it) }
+        },
+    )
 
     /** Posts row 73's Delete form. A null leaves that field out of the form. */
     private suspend fun HttpClient.deleteAccount(

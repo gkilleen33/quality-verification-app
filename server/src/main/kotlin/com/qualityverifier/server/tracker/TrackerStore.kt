@@ -104,8 +104,12 @@ interface TrackerStore {
      * how many rows went, all in one transaction. Without the withdrawal, the next upload
      * would start refilling what the person just asked to have deleted. No consent row is
      * changed or removed; the withdrawal is a new one, as in Settings.
+     *
+     * [appVersion] is the build that asked, from the app's own route; null from the admin
+     * portal (row 89), which acts for the person on an emailed request and has no build to
+     * name. V46 allows an empty app version on a withdrawal of sending, and on nothing else.
      */
-    suspend fun deleteAll(userId: String, audience: Audience, appVersion: Int): TrackerDeletion
+    suspend fun deleteAll(userId: String, audience: Audience, appVersion: Int?): TrackerDeletion
 }
 
 class PostgresTrackerStore(private val dataSource: DataSource) : TrackerStore {
@@ -227,7 +231,7 @@ class PostgresTrackerStore(private val dataSource: DataSource) : TrackerStore {
         Unit
     }
 
-    override suspend fun deleteAll(userId: String, audience: Audience, appVersion: Int): TrackerDeletion = tx { connection ->
+    override suspend fun deleteAll(userId: String, audience: Audience, appVersion: Int?): TrackerDeletion = tx { connection ->
         connection.lockAccount(userId)
         // ConsentStore.withdraw's statement, here so it shares this transaction and lock.
         val withdrawn = connection.prepareStatement(
@@ -241,7 +245,7 @@ class PostgresTrackerStore(private val dataSource: DataSource) : TrackerStore {
         ).use { statement ->
             statement.setString(1, userId)
             statement.setString(2, audience.id)
-            statement.setInt(3, appVersion)
+            statement.setNullableInt(3, appVersion)
             statement.setString(4, userId)
             statement.executeUpdate() > 0
         }
@@ -264,7 +268,7 @@ class PostgresTrackerStore(private val dataSource: DataSource) : TrackerStore {
             statement.setString(1, userId)
             statement.setInt(2, deletion.transactions)
             statement.setInt(3, deletion.unreadDays)
-            statement.setInt(4, appVersion)
+            statement.setNullableInt(4, appVersion)
             statement.executeUpdate()
         }
         deletion
@@ -297,4 +301,9 @@ private fun Connection.sendingAgreed(userId: String): Boolean =
 
 private fun PreparedStatement.setNullableDecimal(index: Int, value: BigDecimal?) {
     if (value == null) setNull(index, Types.NUMERIC) else setBigDecimal(index, value)
+}
+
+/** Typed as an integer even when null, so `select ?` in an insert still names an integer. */
+private fun PreparedStatement.setNullableInt(index: Int, value: Int?) {
+    if (value == null) setNull(index, Types.INTEGER) else setInt(index, value)
 }
