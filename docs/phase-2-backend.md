@@ -111,13 +111,14 @@ nothing and never reboots; a failure in the check is printed and does not fail t
 What it reports waits for a maintenance window outside pilot hours, after a snapshot.
 
 **Backups as they are (15 December 2026).** The email above asked for a nightly `pg_dump` and
-daily EBS snapshots with 30-day retention; it is left as it was sent. What exists: AWS snapshots
-the disk daily and keeps each snapshot 30 days (policy `policy-041ad0265c8515f16`). There is no
-nightly `pg_dump`. `tools/deploy.sh` writes a full dump to `/var/backups/kagua/` before every
-deploy. From v0.7.3, a daily timer (`kagua-prune-dumps.timer`, which `tools/deploy.sh` installs)
-removes dumps older than 2 days. A manual snapshot of 5 November 2026 (`snap-06943cd8c8d008300`)
-is kept by no policy. After any restore, the deletions made since the backup are repeated, as the
-next section sets out.
+daily EBS snapshots with 30-day retention. What exists: AWS snapshots the disk daily and keeps
+each snapshot 30 days (policy `policy-041ad0265c8515f16`). There is no nightly `pg_dump`.
+`tools/deploy.sh` writes a full dump to `/var/backups/kagua/` before every deploy. From v0.7.3, a
+daily timer (`kagua-prune-dumps.timer`, which `tools/deploy.sh` installs) removes each dump 2 to
+3 days after it is written. A manual snapshot of 5 November 2026 (`snap-06943cd8c8d008300`) is
+kept by no policy. After any restore, Nathan repeats the deletions on the record of deletions kept
+off the server, as the next section sets out; after a disk is lost, a deletion made since the
+last pull to that record cannot be repeated.
 
 ## Restoring from a backup, and repeating deletions (v0.7.3, row 93)
 
