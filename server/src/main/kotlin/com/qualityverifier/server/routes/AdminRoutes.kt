@@ -297,9 +297,20 @@ fun Route.adminRoutes(
             // rather than show an empty page that looks like an account list with nothing
             // in it.
             val app = call.app()
-            val page = store.users(PAGE_SIZE, offset, search, app)
+            // Row 73. Numbers are stored in one form, +254712345678 (V21), and the search
+            // matches part of it, so a number typed as 0712 345 678 found nothing. A
+            // phone-shaped search is put in the stored form first, as sign-in does; a name or
+            // business is searched as typed. The box still shows what the admin typed.
+            val phoneShaped = search?.let(::isPhoneShaped) == true
+            val query = search?.let { if (phoneShaped) normalisePhone(it) else it }
+            val page = store.users(PAGE_SIZE, offset, query, app)
             if (search != null) {
-                store.audit(session.adminId, session.email, "search-users", detail = search, ip = call.clientIp())
+                // Never the number itself: the audit trail outlives the account a deletion
+                // request names, and a number typed here would otherwise stay beside it.
+                store.audit(
+                    session.adminId, session.email, "search-users",
+                    detail = if (phoneShaped) SEARCHED_BY_PHONE else search, ip = call.clientIp(),
+                )
             }
             // One query for the whole page's accounts, not one per row.
             val quality = store.qualityRecords(page.items.map { it.id })
@@ -889,6 +900,12 @@ private suspend fun RoutingContext.accountNamed(session: AdminSession, store: Ad
 }
 
 private const val ALREADY_DELETED = "That account was already deleted. Nothing changed."
+
+/**
+ * A phone-shaped Users search's audit detail (row 73), in place of the digits. V45 wrote the
+ * same words over the searches recorded before it.
+ */
+internal const val SEARCHED_BY_PHONE = "searched by phone number"
 
 /** The app in a deletion's audit line (rows 73 and 89): its name as a key, not the audience id. */
 private fun auditApp(audience: Audience): String = when (audience) {

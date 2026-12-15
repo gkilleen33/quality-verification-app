@@ -413,7 +413,8 @@ fun HTML.usersPage(
         subtitle("Everyone with an account, newest first.")
         if (notice != null) warning(notice)
         form(action = "/admin/users", method = kotlinx.html.FormMethod.get) {
-            textInput(name = "q") { value = search ?: ""; placeholder = "phone, name or business" }
+            // "full": the number is put in its stored form only when it is whole (row 73).
+            textInput(name = "q") { value = search ?: ""; placeholder = "full phone number, name or business" }
             +" "
             button(type = ButtonType.submit, classes = "quiet") { +"Search" }
         }

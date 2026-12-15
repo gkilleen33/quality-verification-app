@@ -1256,6 +1256,62 @@ class AdminRouteTest {
     }
 
     @Test
+    fun `row 73 - a number typed as 0712 is searched as +254712`() = testApplication {
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+
+        val body = app.get("/admin/users?q=0712%20345%20678").bodyAsText()
+
+        assertEquals("+254712345678", store.sawSearch)
+        // The box still shows what the admin typed.
+        assertTrue(body, body.contains("value=\"0712 345 678\""))
+        assertTrue(body, body.contains("full phone number, name or business"))
+    }
+
+    @Test
+    fun `row 73 - a phone-shaped search is audited without its digits`() = testApplication {
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+
+        for (typed in listOf("0712%20345%20678", "%2B254712345678", "0712", "(0712)-345.678")) {
+            app.get("/admin/users?q=$typed")
+        }
+
+        val details = store.audits.filter { it.action == "search-users" }.map { it.detail.orEmpty() }
+        assertEquals(4, details.size)
+        details.forEach { detail ->
+            assertEquals("searched by phone number", detail)
+            assertFalse(detail, detail.any { it.isDigit() })
+        }
+    }
+
+    @Test
+    fun `row 73 - a name search is audited as typed`() = testApplication {
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+
+        app.get("/admin/users?q=Wanjiru")
+        app.get("/admin/users?q=2020%20Furniture")
+
+        assertEquals("2020 Furniture", store.sawSearch)
+        assertEquals(
+            listOf("Wanjiru", "2020 Furniture"),
+            store.audits.filter { it.action == "search-users" }.map { it.detail },
+        )
+    }
+
+    @Test
+    fun `row 73 - phone-shaped is digits with an optional plus once separators are gone`() {
+        listOf("0712 345 678", "+254712345678", "0712", "(0712) 345-678", "0712.345.678", "0712\t345")
+            .forEach { assertTrue("'$it' is phone-shaped", com.qualityverifier.server.routes.isPhoneShaped(it)) }
+        listOf("Wanjiru", "2020 Furniture", "+", "", "()", "0712x", "++254712", "0712 345")
+            .forEach { assertFalse("'$it' is not phone-shaped", com.qualityverifier.server.routes.isPhoneShaped(it)) }
+    }
+
+    @Test
     fun `the assessment list can be filtered to evaluators`() = testApplication {
         val store = FakeAdminStore()
         val app = withAdmin(store)

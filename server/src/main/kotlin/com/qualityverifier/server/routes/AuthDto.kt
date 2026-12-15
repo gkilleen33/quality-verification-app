@@ -196,7 +196,7 @@ fun validatePhone(phone: String): String? = when {
  * general answer once numbers from elsewhere matter.
  */
 fun normalisePhone(raw: String): String {
-    val stripped = raw.replace(Regex("""[\s().-]"""), "")
+    val stripped = raw.replace(PHONE_SEPARATORS, "")
     val international = when {
         stripped.matches(Regex("""00[1-9]\d*""")) -> "+" + stripped.substring(2)
         stripped.matches(Regex("""0\d{9}""")) -> "+254" + stripped.substring(1)
@@ -207,6 +207,27 @@ fun normalisePhone(raw: String): String {
     // also catches 002540712… once the first step has made it +2540712….
     return Regex("""^\+2540(\d{9})$""").replace(international) { "+254" + it.groupValues[1] }
 }
+
+/**
+ * What [normalisePhone] removes before anything else: spaces, brackets, dots and hyphens.
+ * Java's `\s` is the six ASCII spaces only (space, tab, line feed, vertical tab, form feed,
+ * carriage return), which V45 names one by one in SQL.
+ */
+private val PHONE_SEPARATORS = Regex("""[\s().-]""")
+
+/**
+ * Whether [raw] is a phone number, whole or in part, as an admin types one into the portal's
+ * Users search (row 73): once the characters [normalisePhone] removes are gone, one or more
+ * digits with an optional leading `+`. "0712 345 678", "+254712345678" and "0712" are;
+ * "Wanjiru" and "2020 Furniture" are not.
+ *
+ * One rule decides both what the search sends to the database ([normalisePhone] first) and
+ * what the audit trail records ("searched by phone number", never the digits), so the two
+ * cannot disagree. V45 applied the same rule in SQL to the searches recorded before it;
+ * change one and the other has to change with it.
+ */
+fun isPhoneShaped(raw: String): Boolean =
+    raw.replace(PHONE_SEPARATORS, "").matches(Regex("""\+?\d+"""))
 
 fun SignInRequest.validate(): String? = when {
     phone.isBlank() -> "phone is required"

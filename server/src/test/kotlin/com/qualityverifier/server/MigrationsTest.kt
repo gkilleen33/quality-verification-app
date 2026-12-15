@@ -471,6 +471,33 @@ class MigrationsTest {
         assertTrue("V43's self-test does not run the store's statement: $store", text.contains("$store;"))
     }
 
+    /**
+     * Past Users searches lose their numbers (row 73, V45). The replacement and its self-test
+     * must run one statement, or the self-test proves a rule the replacement does not apply;
+     * and it must write the words the route writes for a new search. The rule itself is
+     * isPhoneShaped's, which V45's self-test checks on a database in the deploy rehearsal.
+     */
+    @Test
+    fun `row 73 - V45 replaces phone-shaped searches by the statement its self-test checks`() {
+        val text = sqlOf(files.first { it.name == "V45__search_audit_without_numbers.sql" })
+        val statement = Regex("""UPDATE admin_audit SET detail = '([^']*)' WHERE action = 'search-users' AND (.*?);""")
+        val found = statement.findAll(text).toList()
+        assertEquals("V45 runs its replacement once in the self-test and once for real", 2, found.size)
+        assertEquals("the self-test and the replacement differ", found[0].value, found[1].value)
+        assertEquals(
+            "V45 writes other words than the route",
+            com.qualityverifier.server.routes.SEARCHED_BY_PHONE,
+            found[1].groupValues[1],
+        )
+        // Java's \s, named one by one, plus the brackets, the dot and the hyphen.
+        assertTrue(
+            "V45 removes other characters than normalisePhone: ${found[1].groupValues[2]}",
+            found[1].groupValues[2].contains(
+                "'[ ' || chr(9) || chr(10) || chr(11) || chr(12) || chr(13) || '().-]', '', 'g') ~ '^[+]?[0-9]+$'",
+            ),
+        )
+    }
+
     @Test
     fun `versions are sequential with no gaps or repeats`() {
         // A gap usually means a file was renamed and the old version is still recorded in
