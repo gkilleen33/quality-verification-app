@@ -45,6 +45,12 @@ class TermsViewModel(
     private val api: TermsApi,
     /** Reads a file bundled in the APK by its path under `terms/`, or null if absent. */
     private val bundled: (path: String) -> ByteArray?,
+    /**
+     * Sends any withdrawal made on this phone while offline, before the agreement (row 96):
+     * accepting the terms records reading and sending unless the server's newest row for each
+     * is a withdrawal, so the server must hear of a switch turned off here first.
+     */
+    private val beforeAgreeing: suspend () -> Unit = {},
 ) : ViewModel() {
 
     private val _load = MutableStateFlow<TermsLoad>(TermsLoad.Loading)
@@ -134,6 +140,7 @@ class TermsViewModel(
         viewModelScope.launch {
             _message.value = null
             try {
+                beforeAgreeing()
                 when (api.agree(ready.version, ready.language, ready.sha256)) {
                     AgreeOutcome.Agreed -> _done.value = true
                     AgreeOutcome.TextChanged -> {
@@ -157,6 +164,7 @@ class TermsViewModel(
                 TermsViewModel(
                     api = container.terms,
                     bundled = { path -> runCatching { assets.open(path).use { it.readBytes() } }.getOrNull() },
+                    beforeAgreeing = { container.repository.sendWithdrawals() },
                 )
             }
         }

@@ -171,11 +171,23 @@ class TrackerRepository(
      * what this account already agreed to elsewhere, so the questions are not asked again.
      * Reading counts only messages that arrive from now on, here, since nothing older was
      * agreed to on this phone.
+     *
+     * Never turns on a switch the person turned off here while the server could not hear it
+     * (row 96): the withdrawal still waiting to be sent is the newer answer, and turning the
+     * switch on would also forget it (startReading and startSending clear it). Stopping reading
+     * withdraws sending too, so a reading withdrawal still waiting keeps both off.
      */
     suspend fun adoptServerAnswers(): QuestionAnswers? {
         val answers = api.answers() ?: return null
-        if (answers.readAgreed && !prefs.switches.value.reading) prefs.startReading(now())
-        if (answers.sendAgreed && prefs.switches.value.reading && !prefs.sending) prefs.startSending()
+        val pending = prefs.pendingWithdrawals
+        if (answers.readAgreed && !prefs.switches.value.reading && TrackerPreference.READ !in pending) {
+            prefs.startReading(now())
+        }
+        if (answers.sendAgreed && prefs.switches.value.reading && !prefs.sending &&
+            TrackerPreference.SEND !in pending && TrackerPreference.READ !in pending
+        ) {
+            prefs.startSending()
+        }
         return answers
     }
 
@@ -289,7 +301,12 @@ class TrackerRepository(
         outcome
     }
 
-    /** Sends any withdrawal the server has not recorded yet; at sign-out, before the tokens go. */
+    /**
+     * Sends any withdrawal the server has not recorded yet: at sign-out, before the tokens go;
+     * and before ExpenseLog's terms are agreed (row 96), as [agreeToReading] does before its
+     * agreement, since accepting the terms records reading and sending unless the server's
+     * newest row for each is a withdrawal.
+     */
     suspend fun sendWithdrawals() = flushWithdrawals()
 
     /** Sends the withdrawals made on this phone that the server has not recorded. */
