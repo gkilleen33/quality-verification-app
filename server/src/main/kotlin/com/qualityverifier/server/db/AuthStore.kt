@@ -60,12 +60,25 @@ data class Registration(
     val latitude: Double?,
     val longitude: Double?,
     val accuracyMetres: Double?,
+    /**
+     * A code for this app is refused before anything is created or redeemed (row 97). Set by
+     * the route for ExpenseLog's sign-up, which can use only a Fundi Bora account: a Kagua code
+     * typed there made a Kagua account ExpenseLog then refused, holding the person's name and
+     * number. Null, as for every other caller, decides nothing.
+     */
+    val refuseAudience: Audience? = null,
 )
 
 sealed interface RegisterOutcome {
     data class Created(val userId: String) : RegisterOutcome
     /** Unknown, revoked, or already redeemed — one answer for all three, on purpose. */
     data object InviteUnusable : RegisterOutcome
+    /**
+     * A usable code for the app [Registration.refuseAudience] names (row 97). Nothing created,
+     * the code unredeemed, so it still works in the app it is for. Answered to the phone as
+     * [InviteUnusable] is.
+     */
+    data object InviteForOtherApp : RegisterOutcome
     /** That phone already has an account for the invite's app (V38: one per number per
      *  app). Distinct from an unusable invite: the caller needs to know to sign in instead,
      *  and it reveals nothing an attacker could not learn by trying to sign in. */
@@ -211,6 +224,12 @@ class PostgresAuthStore(private val dataSource: DataSource) : AuthStore {
         // Shop mode (V39, row 12) comes with the code too: only a shop DIL gives a tablet to
         // gets one, and the business question at sign-up does not turn it on.
         val (grantsTester, audienceId, grantsShopMode) = grants
+
+        // Row 97: a code for an app the caller cannot use, refused here, after the read and
+        // before the insert, so nothing is created and the code stays unredeemed.
+        if (registration.refuseAudience != null && registration.refuseAudience.id == audienceId) {
+            return@tx RegisterOutcome.InviteForOtherApp
+        }
 
         // No CASE around the point: ST_MakePoint(NULL, NULL) is already NULL, and
         // `? is null` gives Postgres no type to infer, which fails at prepare time

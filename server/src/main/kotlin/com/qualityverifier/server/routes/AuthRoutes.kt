@@ -53,6 +53,11 @@ fun Route.authRoutes(store: AuthStore, accessTokens: AccessTokens, terms: Terms?
                 return@post
             }
 
+            // The code still decides which app's account is made (V16). The app only says who
+            // is asking, by the X-App-Id header sign-in reads too, so that ExpenseLog, which can
+            // use only a Fundi Bora account, never makes a Kagua one (row 97). A request with no
+            // header, from a build older than v0.4.0, registers as before.
+            val app = AppId.fromId(call.request.headers[AppVersionHeaders.APP])
             val outcome = store.register(
                 Registration(
                     inviteCode = request.inviteCode.trim(),
@@ -64,6 +69,7 @@ fun Route.authRoutes(store: AuthStore, accessTokens: AccessTokens, terms: Terms?
                     latitude = request.latitude,
                     longitude = request.longitude,
                     accuracyMetres = request.accuracyMetres,
+                    refuseAudience = Audience.BUYER.takeIf { app == AppId.TRACKER },
                 )
             )
 
@@ -75,6 +81,18 @@ fun Route.authRoutes(store: AuthStore, accessTokens: AccessTokens, terms: Terms?
                     HttpStatusCode.Forbidden,
                     ErrorResponse("invite_unusable", "That invite code cannot be used."),
                 )
+
+                // Row 97: a Kagua code at ExpenseLog's sign-up. The same answer as an unusable
+                // code, which every ExpenseLog build already words as "That invite code can't be
+                // used. Check it, or ask us for a new one."; a new error code would read as
+                // "Something went wrong". Nothing was made, and the code still works in Kagua.
+                RegisterOutcome.InviteForOtherApp -> {
+                    log.info("Refused a Kagua invite code at ExpenseLog's sign-up; nothing created")
+                    call.respond(
+                        HttpStatusCode.Forbidden,
+                        ErrorResponse("invite_unusable", "That invite code cannot be used."),
+                    )
+                }
 
                 // Told plainly, unlike the invite. It reveals nothing an attacker could
                 // not learn by attempting to sign in, and the alternative is a customer

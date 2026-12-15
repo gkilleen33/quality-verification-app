@@ -1,5 +1,6 @@
 package com.qualityverifier.server
 
+import com.qualityverifier.domain.AppId
 import com.qualityverifier.domain.AppVersionHeaders
 import com.qualityverifier.domain.Audience
 import com.qualityverifier.server.auth.AccessTokens
@@ -192,6 +193,59 @@ class AuthTest {
         assertTrue(body, body.contains("invite_unusable"))
         assertTrue("must not distinguish the reason", !body.contains("redeem"))
     }
+
+    // ---------------------------------------------------------------- row 97
+
+    @Test
+    fun `row 97 - a Kagua invite code from ExpenseLog is refused and stays unredeemed`() = testApplication {
+        val store = FakeAuthStore(codes = mapOf("KAGUA-CODE" to Audience.BUYER, "SPENT" to Audience.FUNDI))
+        val app = withAuth(store)
+
+        val refused = app.register("KAGUA-CODE", AppId.TRACKER)
+
+        assertEquals(HttpStatusCode.Forbidden, refused.status)
+        assertTrue(store.redeemed.isEmpty())
+        assertTrue(store.createdFor.isEmpty())
+        // The same answer as an unusable code, word for word, so ExpenseLog 0.3.0 shows its own
+        // sentence for invite_unusable and the endpoint says nothing about which app a code is for.
+        app.register("SPENT", AppId.TRACKER)
+        val unusable = app.register("SPENT", AppId.TRACKER)
+        assertEquals(unusable.status, refused.status)
+        assertEquals(unusable.bodyAsText(), refused.bodyAsText())
+        assertTrue(refused.bodyAsText().contains("invite_unusable"))
+        // Nothing was used up: the code still opens a Kagua account in Kagua.
+        assertEquals(HttpStatusCode.Created, app.register("KAGUA-CODE", AppId.KAGUA).status)
+        assertEquals(listOf(Audience.FUNDI, Audience.BUYER), store.createdFor)
+    }
+
+    @Test
+    fun `row 97 - a Kagua invite code from Kagua still registers`() = testApplication {
+        val store = FakeAuthStore(codes = mapOf("KAGUA-1" to Audience.BUYER, "KAGUA-2" to Audience.BUYER))
+        val app = withAuth(store)
+
+        // From Kagua, and from a build that does not name its app (before v0.4.0).
+        assertEquals(HttpStatusCode.Created, app.register("KAGUA-1", AppId.KAGUA).status)
+        assertEquals(HttpStatusCode.Created, app.register("KAGUA-2", app = null).status)
+        assertEquals(listOf("KAGUA-1", "KAGUA-2"), store.redeemed)
+    }
+
+    @Test
+    fun `row 97 - a Fundi Bora code from ExpenseLog still registers`() = testApplication {
+        val store = FakeAuthStore(codes = mapOf("FUNDI-CODE" to Audience.FUNDI))
+        val app = withAuth(store)
+
+        val registered = app.register("FUNDI-CODE", AppId.TRACKER)
+
+        assertEquals(HttpStatusCode.Created, registered.status)
+        assertEquals(listOf(Audience.FUNDI), store.createdFor)
+    }
+
+    private suspend fun io.ktor.client.HttpClient.register(code: String, app: AppId?) =
+        post("/v1/auth/register") {
+            contentType(ContentType.Application.Json)
+            if (app != null) header(AppVersionHeaders.APP, app.id)
+            setBody(valid().copy(inviteCode = code))
+        }
 
     @Test
     fun `the sign-up check refuses a revoked invite code`() {
@@ -923,7 +977,16 @@ class AuthTest {
         private val inviteUsable: Boolean = true,
         private val userDisabled: Boolean = false,
         private val phoneTaken: Boolean = false,
+        /**
+         * Invite codes and the app each is for (V16), single use, for row 97. A code not here
+         * answers by [inviteUsable], as every other test expects.
+         */
+        private val codes: Map<String, Audience> = emptyMap(),
     ) : AuthStore {
+        /** The codes [codes] holds that registered an account, in order. */
+        val redeemed = mutableListOf<String>()
+        /** The app of each account registered from [codes], in order. */
+        val createdFor = mutableListOf<Audience>()
         private val refreshes = mutableMapOf<String, StoredRefresh>()
         /** By number: one account, or one per app (V38). */
         private val credentials = mutableMapOf<String, MutableList<Credentials>>()
@@ -970,6 +1033,18 @@ class AuthTest {
 
         override suspend fun register(registration: Registration): RegisterOutcome {
             registeredPhones += registration.phone
+            // PostgresAuthStore's order: the code read, then refused for its app, then redeemed.
+            codes[registration.inviteCode]?.let { audience ->
+                return when {
+                    registration.inviteCode in redeemed -> RegisterOutcome.InviteUnusable
+                    registration.refuseAudience == audience -> RegisterOutcome.InviteForOtherApp
+                    else -> {
+                        redeemed += registration.inviteCode
+                        createdFor += audience
+                        RegisterOutcome.Created("user-1")
+                    }
+                }
+            }
             return when {
                 phoneTaken -> RegisterOutcome.PhoneTaken
                 !inviteUsable -> RegisterOutcome.InviteUnusable
