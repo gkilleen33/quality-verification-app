@@ -143,12 +143,16 @@ read -r -p "Send this to the server, to run as postgres in one transaction? [y/N
 # Runs on the box, whose shell is sh. Refuses unless kagua is stopped: "activating", between
 # restarts of a failing jar, is not stopped. Refuses, before the transaction, on a database
 # restored from before V47. psql -X: no .psqlrc runs anything but the file shown above.
-SCRIPT=$(cat <<SH
+# Written by a function rather than inside $( … ): bash 3.2, the Mac's, ends a command
+# substitution at the first unmatched ")" of a case pattern, even in a here-document. The
+# patterns carry their opening bracket too, which sh accepts.
+remote_script() {
+    cat <<SH
 set -e
 state=\$(systemctl is-active kagua || true)
 case "\$state" in
-    inactive|failed) ;;
-    *) echo "kagua is \$state. Stop it (systemctl stop kagua) before repeating deletions, then run this again." >&2; exit 1 ;;
+    (inactive|failed) ;;
+    (*) echo "kagua is \$state. Stop it (systemctl stop kagua) before repeating deletions, then run this again." >&2; exit 1 ;;
 esac
 if [ "$expenselog" -gt 0 ]; then
     present=\$(sudo -u postgres psql -X -d kagua -Atc "select to_regprocedure('delete_tracker_records(uuid,text,integer)') is not null")
@@ -164,7 +168,8 @@ chmod 0644 "\$f"
 sudo -u postgres psql -X -d kagua -v ON_ERROR_STOP=1 -A -F ' ' -f "\$f"
 echo "Deletions repeated. Start the service: systemctl start kagua"
 SH
-)
+}
+SCRIPT=$(remote_script)
 params=$(jq -n --arg script "$SCRIPT" '{commands: [$script]}')
 command_id=$(aws ssm send-command --profile "$PROFILE" --region "$REGION" \
     --instance-ids "$INSTANCE" --document-name AWS-RunShellScript \

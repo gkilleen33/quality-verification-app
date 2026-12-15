@@ -131,9 +131,12 @@ off the server.
 The record is a CSV with the header `account_id,app,deleted_at`: the account's internal id; its
 app, `kagua` or `fundi_bora` as `/api/v1/account-deletions` gives it, or `expenselog_records`
 for a deletion of ExpenseLog records alone (from `/api/v1/tracker-deletions`); and the time, as
-ISO-8601 in UTC. No name and no number. Nothing fills it yet: until a daily pull exists, it holds
-only what is pulled by hand. It is kept on Box, in the folder Nathan names, never on the server:
-a snapshot restore rolls back anything on the server's disk.
+ISO-8601 in UTC. No name and no number. Both routes give `deleted_at` in epoch milliseconds, as
+every data API time is; the record needs it as ISO-8601 in UTC, to the second or with its
+fraction (1797400800000 is `2026-12-16T06:00:00Z`). The `COPY` in step 0 writes that form
+directly. Nothing fills the record yet: until a daily pull exists, it holds only what is pulled
+by hand. It is kept on Box, in the folder Nathan names, never on the server: a snapshot restore
+rolls back anything on the server's disk.
 
 0. **Bring the record up to date from the database being replaced**, while it still exists. The
    data API may not answer (a deploy that failed before the restart still runs the old jar, and a
@@ -164,8 +167,9 @@ a snapshot restore rolls back anything on the server's disk.
    snapshot brought back. Restore onto the same instance (`tools/reapply-deletions.sh` names
    `i-06c19c68c05b8a0df`), or change the script's instance first.
 2. **Restore** the snapshot or the dump. Note when that backup was made, in UTC: for a
-   pre-deploy dump, the time the deploy printed beside it ("begun …Z"), never the time in its
-   file name, which is the deploying Mac's local time; for a snapshot, its start time in AWS.
+   pre-deploy dump, the time the deploy printed beside it ("dump begun …Z", the server's clock),
+   never the time in its file name, which is the deploying Mac's local time; for a snapshot, its
+   start time in AWS.
 3. **Repeat the deletions:** `bash tools/reapply-deletions.sh <record.csv> <backup time>`, for
    example `bash tools/reapply-deletions.sh deletions.csv 2026-12-16T06:00:00Z`. It checks every
    line of the record, shows the SQL, asks, and sends one SSM command that runs, as `postgres`

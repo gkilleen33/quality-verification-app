@@ -53,7 +53,11 @@ class ReapplyDeletionsScriptTest {
     @Test
     fun `row 93 - the restore step runs as postgres in one transaction, with the service stopped, after asking`() {
         // Stopped means inactive or failed: "activating", between restarts, is not stopped.
-        assertTrue(script.contains("inactive|failed) ;;"))
+        assertTrue(script.contains("(inactive|failed) ;;"))
+        // The remote script is written by a function, never inside $( … ): bash 3.2 ends a
+        // command substitution at a case pattern's ")". No case pattern without its "(".
+        assertTrue(script.contains("SCRIPT=\$(remote_script)"))
+        assertTrue(!Regex("""(?m)^\s*\*\)""").containsMatchIn(script.substringAfter("remote_script() {")))
         // A database restored from before V47 is refused before the transaction.
         assertTrue(script.contains("select to_regprocedure('delete_tracker_records(uuid,text,integer)') is not null"))
         assertTrue(script.contains("sudo -u postgres psql -X -d kagua -v ON_ERROR_STOP=1"))
