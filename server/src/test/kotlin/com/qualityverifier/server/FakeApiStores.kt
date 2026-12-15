@@ -308,6 +308,8 @@ class RecordingAudit : com.qualityverifier.server.admin.AdminStore {
     override suspend fun revokeTrustedDevices(adminId: String) = no()
     override suspend fun setDisabled(adminId: String, disabled: Boolean) = no()
     override suspend fun setTester(userId: String, isTester: Boolean) = no()
+    override suspend fun account(userId: String) = no()
+    override suspend fun deleteAccount(userId: String) = no()
     override suspend fun admins() = no()
     override suspend fun activeAdminCount() = no()
     override suspend fun invites() = no()

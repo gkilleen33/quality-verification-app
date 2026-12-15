@@ -2,6 +2,8 @@ package com.qualityverifier.server
 
 import com.qualityverifier.domain.Audience
 import com.qualityverifier.domain.QualityRecord
+import com.qualityverifier.server.admin.AccountDeleted
+import com.qualityverifier.server.admin.AccountForDeletion
 import com.qualityverifier.server.admin.AdminCredentials
 import com.qualityverifier.server.admin.AdminMessageRow
 import com.qualityverifier.server.admin.AdminRow
@@ -1504,6 +1506,40 @@ class AdminRouteTest {
         var sawUsersAudience: Audience? = null
             private set
 
+        /** The search text the Users list handed the store last (row 73's number search). */
+        var sawSearch: String? = null
+            private set
+
+        /** Accounts deleted in this test, so a second deletion answers as anonymise_user does. */
+        private val deletedHere = mutableSetOf<String>()
+
+        private fun rows(): List<UserRow> = listOf(
+            UserRow(
+                CUSTOMER_ID, "+254700000000", "A Buyer", "individual", null,
+                Instant.now(), 1, deleted = CUSTOMER_ID in deletedHere, isTester = false,
+                audience = Audience.BUYER,
+            ),
+            // A closed account. anonymise_user nulls the phone, the name and the
+            // business but keeps the row, so the list has to render one.
+            UserRow(
+                DELETED_ID, null, null, null, null,
+                Instant.now(), 3, deleted = true, isTester = false,
+                audience = Audience.BUYER,
+            ),
+            UserRow(
+                FUNDI_ID, "+254711111111", "A Maker", "individual", null,
+                Instant.now(), 5, deleted = FUNDI_ID in deletedHere, isTester = false,
+                audience = Audience.FUNDI,
+            ),
+            // The Fundi Bora account's Kagua shop (V43, row 53): no number of its own.
+            UserRow(
+                SHOP_ID, null, null, null, null,
+                Instant.now(), 2, deleted = SHOP_ID in deletedHere || FUNDI_ID in deletedHere,
+                isTester = false, audience = Audience.BUYER, shopMode = true,
+                shopOfUserId = FUNDI_ID, shopOfPhone = "+254711111111",
+            ),
+        )
+
         override suspend fun users(
             limit: Int,
             offset: Int,
@@ -1511,28 +1547,31 @@ class AdminRouteTest {
             audience: Audience?,
         ): Page<UserRow> {
             sawUsersAudience = audience
-            return Page(
-                listOf(
-                    UserRow(
-                        CUSTOMER_ID, "+254700000000", "A Buyer", "individual", null,
-                        Instant.now(), 1, deleted = false, isTester = false,
-                        audience = Audience.BUYER,
-                    ),
-                    // A closed account. anonymise_user nulls the phone, the name and the
-                    // business but keeps the row, so the list has to render one.
-                    UserRow(
-                        DELETED_ID, null, null, null, null,
-                        Instant.now(), 3, deleted = true, isTester = false,
-                        audience = Audience.BUYER,
-                    ),
-                    UserRow(
-                        FUNDI_ID, "+254711111111", "A Maker", "individual", null,
-                        Instant.now(), 5, deleted = false, isTester = false,
-                        audience = Audience.FUNDI,
-                    ),
-                ),
-                hasMore = false,
+            sawSearch = search
+            return Page(rows(), hasMore = false)
+        }
+
+        /** Every account id the portal asked to delete, in order (row 73). */
+        val accountsDeleted = mutableListOf<String>()
+
+        override suspend fun account(userId: String): AccountForDeletion? {
+            val user = rows().firstOrNull { it.id == userId } ?: return null
+            val isFundi = user.audience == Audience.FUNDI
+            return AccountForDeletion(
+                user = user,
+                hasLiveShop = isFundi && SHOP_ID !in deletedHere && !user.deleted,
+                expenseLogPayments = if (isFundi && !user.deleted) 212 else 0,
+                expenseLogDailyCounts = if (isFundi && !user.deleted) 14 else 0,
             )
+        }
+
+        override suspend fun deleteAccount(userId: String): AccountDeleted {
+            accountsDeleted += userId
+            val before = account(userId)
+            val anonymised = before != null && !before.user.deleted
+            val shop = anonymised && before!!.hasLiveShop
+            if (anonymised) deletedHere += userId
+            return AccountDeleted(anonymised = anonymised, linkedShopDeleted = shop)
         }
 
         var sawSessionsAudience: Audience? = null
@@ -1593,6 +1632,8 @@ class AdminRouteTest {
         const val DELETED_ID = "44444444-5555-6666-7777-888888888888"
         /** A Fundi Bora account, so the app column has something to distinguish. */
         const val FUNDI_ID = "55555555-6666-7777-8888-999999999999"
+        /** [FUNDI_ID]'s Kagua shop account (V43, row 53), for row 73's deletions. */
+        const val SHOP_ID = "66666666-7777-8888-9999-aaaaaaaaaaaa"
         const val DEVICE_COOKIE_NAME = "kagua_admin_device"
 
         fun assistantTurn(text: String) =
