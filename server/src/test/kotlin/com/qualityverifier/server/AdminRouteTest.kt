@@ -1061,7 +1061,9 @@ class AdminRouteTest {
         val response = app.deleteAccount(CUSTOMER_ID, "Fundi Bora", "call", app.csrfToken())
 
         assertEquals(HttpStatusCode.BadRequest, response.status)
-        assertTrue(response.bodyAsText().contains("Type Kagua to confirm."))
+        val body = response.bodyAsText()
+        assertTrue(body, body.contains("Type Kagua to confirm. Nothing was deleted."))
+        assertTrue("the page again", body.contains("Delete this Kagua account"))
         assertTrue(store.accountsDeleted.isEmpty())
         assertFalse(store.audits.any { it.action == "delete-account" })
     }
@@ -1092,7 +1094,9 @@ class AdminRouteTest {
         for (typed in listOf("fundibora", "fundi  bora")) {
             val response = app.deleteAccount(FUNDI_ID, typed, "call", csrf)
             assertEquals("for '$typed'", HttpStatusCode.BadRequest, response.status)
-            assertTrue(response.bodyAsText().contains("Type Fundi Bora to confirm."))
+            val body = response.bodyAsText()
+            assertTrue(body, body.contains("Type Fundi Bora to confirm. Nothing was deleted."))
+            assertTrue("the page again", body.contains("Delete this Fundi Bora account"))
         }
         assertTrue(store.accountsDeleted.isEmpty())
         assertFalse(store.audits.any { it.action == "delete-account" })
@@ -1206,6 +1210,9 @@ class AdminRouteTest {
 
         assertTrue(page, page.contains("Kagua shop account is deleted with it, and its tablet is signed out."))
         assertTrue(page, page.contains("Delete this Fundi Bora account"))
+        // What anonymise_user clears for a Fundi Bora account beyond the profile (V43).
+        assertTrue(page, page.contains("Deleting also removes its ExpenseLog records"))
+        assertTrue(page, page.contains("and its studio names."))
         val detail = store.audits.single { it.action == "delete-account" }.detail.orEmpty()
         assertTrue(detail, detail.contains("app=fundi_bora"))
         assertTrue(detail, detail.contains("linked_shop_deleted=true"))

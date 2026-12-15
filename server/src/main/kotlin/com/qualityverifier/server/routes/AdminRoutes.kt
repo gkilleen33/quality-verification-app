@@ -633,7 +633,7 @@ fun Route.adminRoutes(
                 ip = call.clientIp(),
             )
             log.info(
-                "Account {} deleted from the portal by admin {}: anonymised {}, linked shop deleted {}",
+                "Portal delete of account {} by admin {}: anonymised {}, linked shop deleted {}",
                 user.id, session.email, deleted.anonymised, deleted.linkedShopDeleted,
             )
             if (!deleted.anonymised) {
