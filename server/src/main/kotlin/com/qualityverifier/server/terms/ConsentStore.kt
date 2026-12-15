@@ -4,6 +4,7 @@ import com.qualityverifier.domain.Audience
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.sql.Connection
+import java.sql.PreparedStatement
 import javax.sql.DataSource
 
 /**
@@ -102,6 +103,17 @@ interface ConsentStore {
      * Returns false, writing nothing, when there was nothing to withdraw.
      */
     suspend fun withdraw(userId: String, audience: Audience, kind: ConsentKind, appVersion: Int): Boolean
+
+    /**
+     * Records acceptance of ExpenseLog's terms (row 96; Nathan, 15 December 2026), under which
+     * accepting the terms is also agreeing to reading and sending, with no separate question.
+     * In one transaction: the two boxes; then reading, unless reading's newest row is a
+     * withdrawal; then sending, unless sending's newest row is a withdrawal or reading's newest
+     * row, by then, is not an agreement. So a person who turned either off keeps it off under
+     * later terms, and sending is never on without reading. Every row carries [agreement]'s
+     * version, language and file hash: the terms the person accepted. Returns the kinds recorded.
+     */
+    suspend fun agreeTrackerTerms(userId: String, agreement: Agreement): List<ConsentKind>
 }
 
 class PostgresConsentStore(private val dataSource: DataSource) : ConsentStore {
@@ -191,5 +203,76 @@ class PostgresConsentStore(private val dataSource: DataSource) : ConsentStore {
             statement.setString(6, kind.id)
             statement.executeUpdate() > 0
         }
+    }
+
+    override suspend fun agreeTrackerTerms(userId: String, agreement: Agreement): List<ConsentKind> = tx { connection ->
+        // TrackerStore's lock, by the same key: a deletion from the portal withdraws sending under
+        // it, so that withdrawal and this acceptance cannot interleave (row 89). Not TermsGate's
+        // answers, which may be ten seconds old: each condition below reads the table itself.
+        connection.prepareStatement("select pg_advisory_xact_lock(hashtextextended(?, 0))").use { statement ->
+            statement.setString(1, "tracker:$userId")
+            statement.executeQuery().close()
+        }
+        fun PreparedStatement.bindAgreement(kind: ConsentKind) {
+            setString(1, userId)
+            setString(2, kind.id)
+            setString(3, agreement.version)
+            setString(4, agreement.language.id)
+            setString(5, agreement.textSha256)
+            setString(6, agreement.audience.id)
+            setInt(7, agreement.appVersion)
+        }
+        // The two boxes, as agree() records them.
+        connection.prepareStatement(
+            """
+            insert into consents (
+                user_id, kind, action, version, language, text_sha256, audience, app_version
+            ) values (?::uuid, ?, 'agreed', ?, ?, ?, ?, ?)
+            """.trimIndent()
+        ).use { statement ->
+            ConsentKind.TRACKER_TERMS_SCREEN.forEach { kind ->
+                statement.bindAgreement(kind)
+                statement.addBatch()
+            }
+            statement.executeBatch()
+        }
+        val recorded = ConsentKind.TRACKER_TERMS_SCREEN.toMutableList()
+        // Reading, unless its newest row is a withdrawal. One statement, as withdraw() is, so the
+        // check and the insert see the same newest row.
+        val read = connection.prepareStatement(
+            """
+            insert into consents (user_id, kind, action, version, language, text_sha256, audience, app_version)
+            select ?::uuid, ?, 'agreed', ?, ?, ?, ?, ?
+             where (select action from consents
+                     where user_id = ?::uuid and kind = 'tracker_read'
+                     order by id desc limit 1) is distinct from 'withdrawn'
+            """.trimIndent()
+        ).use { statement ->
+            statement.bindAgreement(ConsentKind.TRACKER_READ)
+            statement.setString(8, userId)
+            statement.executeUpdate() > 0
+        }
+        if (read) recorded += ConsentKind.TRACKER_READ
+        // Sending, unless its newest row is a withdrawal, and only on top of reading: reading's
+        // newest row is read after the insert above, in the same transaction.
+        val send = connection.prepareStatement(
+            """
+            insert into consents (user_id, kind, action, version, language, text_sha256, audience, app_version)
+            select ?::uuid, ?, 'agreed', ?, ?, ?, ?, ?
+             where (select action from consents
+                     where user_id = ?::uuid and kind = 'tracker_send'
+                     order by id desc limit 1) is distinct from 'withdrawn'
+               and (select action from consents
+                     where user_id = ?::uuid and kind = 'tracker_read'
+                     order by id desc limit 1) = 'agreed'
+            """.trimIndent()
+        ).use { statement ->
+            statement.bindAgreement(ConsentKind.TRACKER_SEND)
+            statement.setString(8, userId)
+            statement.setString(9, userId)
+            statement.executeUpdate() > 0
+        }
+        if (send) recorded += ConsentKind.TRACKER_SEND
+        recorded
     }
 }

@@ -239,8 +239,9 @@ class TrackerRouteTest {
     fun `an upload without an agreement to send is refused and reaches no store`() = testApplication {
         val world = TermsWorld()
         val client = world.mountTracker(this)
+        // Accepting the terms agrees to sending too (row 96), so sending is turned off after.
         client.agreeToTrackerTerms(world)
-        client.agreeTo(world, "tracker_read")
+        assertEquals(HttpStatusCode.NoContent, client.withdraw(world, "tracker_send").status)
 
         val response = client.upload(world, transaction())
 
@@ -280,7 +281,9 @@ class TrackerRouteTest {
     fun `sending cannot be agreed before reading`() = testApplication {
         val world = TermsWorld()
         val client = world.mountTracker(this)
+        // Accepting the terms agrees to reading too (row 96); turning reading off withdraws both.
         client.agreeToTrackerTerms(world)
+        assertEquals(HttpStatusCode.NoContent, client.withdraw(world, "tracker_read").status)
 
         val response = client.agreeTo(world, "tracker_send")
 
@@ -305,8 +308,12 @@ class TrackerRouteTest {
 
             client.agreeToTrackerTerms(world)
 
+            // With reading and sending since the terms of 2026-12-15 (row 96).
             assertEquals(
-                listOf(ConsentKind.TRACKER_TERMS, ConsentKind.TRACKER_TRANSFER),
+                listOf(
+                    ConsentKind.TRACKER_TERMS, ConsentKind.TRACKER_TRANSFER,
+                    ConsentKind.TRACKER_READ, ConsentKind.TRACKER_SEND,
+                ),
                 world.consents.rows.map { it.kind },
             )
             world.consents.rows.forEach {
@@ -1200,6 +1207,153 @@ class TrackerRouteTest {
         assertEquals(1, mpesaStore.transactions.size)
         // While ExpenseLog's own upload is refused.
         assertEquals(HttpStatusCode.Forbidden, client.upload(world, transaction()).status)
+    }
+
+    // ------------------------------------------------------------ row 96: sending from the terms
+
+    @Test
+    fun `row 96 - accepting ExpenseLog's terms records both boxes, then reading, then sending, with the terms' version and hash`() =
+        testApplication {
+            val world = TermsWorld()
+            val client = world.mountTracker(this)
+
+            assertEquals(HttpStatusCode.NoContent, client.agreeToTrackerTerms(world).status)
+
+            val rows = world.consents.rows
+            assertEquals(
+                listOf(
+                    ConsentKind.TRACKER_TERMS, ConsentKind.TRACKER_TRANSFER,
+                    ConsentKind.TRACKER_READ, ConsentKind.TRACKER_SEND,
+                ),
+                rows.map { it.kind },
+            )
+            rows.forEach {
+                assertEquals(ConsentAction.AGREED, it.action)
+                // The terms the person accepted, never a question's wording.
+                assertEquals(TrackerConsentText.TERMS_VERSION, it.agreement?.version)
+                assertEquals(world.trackerSha, it.agreement?.textSha256)
+                assertEquals(TermsLanguage.ENGLISH, it.agreement?.language)
+                assertEquals(1, it.agreement?.appVersion)
+                assertEquals(Audience.FUNDI, it.agreement?.audience)
+            }
+            val status = Json.parseToJsonElement(client.status(world).bodyAsText()).jsonObject
+            assertTrue(status["read_agreed"]!!.jsonPrimitive.boolean)
+            assertTrue(status["send_agreed"]!!.jsonPrimitive.boolean)
+            assertFalse(status["send_asked_again"]!!.jsonPrimitive.boolean)
+        }
+
+    @Test
+    fun `row 96 - accepting new terms does not record reading or sending again after the person turned it off`() =
+        testApplication {
+            val world = TermsWorld()
+            val client = world.mountTracker(this)
+            client.agreeToTrackerTerms(world)
+
+            // Sending turned off in Settings, then the terms accepted again, as at a new version.
+            assertEquals(HttpStatusCode.NoContent, client.withdraw(world, "tracker_send").status)
+            assertEquals(HttpStatusCode.NoContent, client.agreeToTrackerTerms(world).status)
+
+            assertEquals(
+                listOf(ConsentAction.AGREED, ConsentAction.WITHDRAWN),
+                world.consents.rows.filter { it.kind == ConsentKind.TRACKER_SEND }.map { it.action },
+            )
+            // Reading stood, so it is recorded again with the terms.
+            assertEquals(ConsentAction.AGREED, world.consents.rows.last { it.kind == ConsentKind.TRACKER_READ }.action)
+            assertEquals(HttpStatusCode.Forbidden, client.upload(world, transaction()).status)
+
+            // Reading turned off too, which withdraws sending with it: neither comes back.
+            assertEquals(HttpStatusCode.NoContent, client.withdraw(world, "tracker_read").status)
+            val before = world.consents.rows.size
+            assertEquals(HttpStatusCode.NoContent, client.agreeToTrackerTerms(world).status)
+            assertEquals(
+                listOf(ConsentKind.TRACKER_TERMS, ConsentKind.TRACKER_TRANSFER),
+                world.consents.rows.drop(before).map { it.kind },
+            )
+            val status = Json.parseToJsonElement(client.status(world).bodyAsText()).jsonObject
+            assertFalse(status["read_agreed"]!!.jsonPrimitive.boolean)
+            assertFalse(status["send_agreed"]!!.jsonPrimitive.boolean)
+            assertTrue(store.transactions.isEmpty())
+        }
+
+    @Test
+    fun `row 96 - a sending withdrawal made from the portal is not undone by accepting new terms`() = testApplication {
+        val world = TermsWorld()
+        val client = world.mountTracker(this)
+        client.agreeToTrackerTerms(world)
+        assertEquals(HttpStatusCode.OK, client.upload(world, transaction()).status)
+
+        // Row 89: the portal deletes the records and withdraws sending, with no app version.
+        assertTrue(store.deleteAll(world.fundi.id, Audience.FUNDI, appVersion = null).sendingWithdrawn)
+        world.gate.forget(world.fundi.id)
+        assertEquals(HttpStatusCode.NoContent, client.agreeToTrackerTerms(world).status)
+
+        assertEquals(ConsentAction.WITHDRAWN, world.consents.rows.last { it.kind == ConsentKind.TRACKER_SEND }.action)
+        val refused = client.upload(world, transaction(code = "SKA1B2C3D5"))
+        assertEquals(HttpStatusCode.Forbidden, refused.status)
+        assertTrue(refused.bodyAsText().contains("tracker_send_required"))
+        assertTrue(store.transactions.isEmpty())
+    }
+
+    @Test
+    fun `row 96 - an agreement recorded at the terms lets a phone send`() = testApplication {
+        val world = TermsWorld()
+        val client = world.mountTracker(this)
+
+        // The terms alone: no question answered.
+        client.agreeToTrackerTerms(world)
+
+        assertEquals(HttpStatusCode.OK, client.upload(world, transaction()).status)
+        assertEquals(1, store.transactions.size)
+        assertTrue("2026-12-15" in TrackerConsentText.SEND_VERSIONS_IN_FORCE)
+    }
+
+    @Test
+    fun `row 96 - an agreement to the 2026-12-11 sending wording still lets a phone send`() = testApplication {
+        val world = TermsWorld()
+        val client = world.mountTracker(this)
+        client.agreeToTrackerTerms(world)
+        // The yes ExpenseLog 0.3.0 records from Settings, under the questions' own label.
+        assertEquals(HttpStatusCode.NoContent, client.agreeTo(world, "tracker_send").status)
+        assertEquals("2026-12-11", world.consents.rows.last().agreement?.version)
+
+        assertEquals(HttpStatusCode.OK, client.upload(world, transaction()).status)
+        assertEquals(1, store.transactions.size)
+    }
+
+    @Test
+    fun `row 96 - a question agreement that claims the terms version is refused`() = testApplication {
+        val world = TermsWorld()
+        val client = world.mountTracker(this)
+        client.agreeToTrackerTerms(world)
+        val before = world.consents.rows.size
+
+        // The terms' label is not a question's: no phone ever showed a question under it.
+        listOf(TrackerConsentText.READ_KIND to TrackerConsentText.READ, TrackerConsentText.SEND_KIND to TrackerConsentText.SEND)
+            .forEach { (kind, text) ->
+                val response = client.agreeToVersion(world, kind, TrackerConsentText.TERMS_VERSION, TrackerConsentText.sha256Of(text))
+                assertEquals(kind, HttpStatusCode.Conflict, response.status)
+                assertTrue(response.bodyAsText().contains("tracker_text_mismatch"))
+            }
+        assertEquals(before, world.consents.rows.size)
+    }
+
+    @Test
+    fun `row 96 - turning sending off records a withdrawal and stops uploads`() = testApplication {
+        val world = TermsWorld()
+        val client = world.mountTracker(this)
+        client.agreeToTrackerTerms(world)
+        assertEquals(HttpStatusCode.OK, client.upload(world, transaction()).status)
+
+        assertEquals(HttpStatusCode.NoContent, client.withdraw(world, "tracker_send").status)
+
+        assertEquals(ConsentAction.WITHDRAWN, world.consents.rows.last().action)
+        assertEquals(ConsentKind.TRACKER_SEND, world.consents.rows.last().kind)
+        val refused = client.upload(world, transaction(code = "SKA1B2C3D5"))
+        assertEquals(HttpStatusCode.Forbidden, refused.status)
+        assertTrue(refused.bodyAsText().contains("tracker_send_required"))
+        assertEquals(1, store.transactions.size)
+        // Reading stands: turning sending off is not turning reading off.
+        assertEquals(ConsentAction.AGREED, world.consents.rows.last { it.kind == ConsentKind.TRACKER_READ }.action)
     }
 
     @Test
