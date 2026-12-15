@@ -81,6 +81,9 @@ interface ApiStore {
     /** Every deletion a person asked for from PesaLog (V33), oldest first. */
     suspend fun trackerDeletions(limit: Int, offset: Int): List<ApiTrackerDeletion>
 
+    /** Every deleted account, oldest deletion first, with no number and no name (row 93). */
+    suspend fun accountDeletions(limit: Int, offset: Int): List<ApiAccountDeletion>
+
     /** Whether any assessment refers to this photo. Guards the bytes endpoint. */
     suspend fun photoExists(sha256: String): Boolean
 }
@@ -766,6 +769,32 @@ class PostgresApiStore(private val dataSource: DataSource) : ApiStore {
                     transactionsDeleted = rows.getInt(4),
                     unreadDaysDeleted = rows.getInt(5),
                     appVersion = rows.nullableInt(6),
+                )
+                out
+            }
+        }
+    }
+
+    override suspend fun accountDeletions(limit: Int, offset: Int): List<ApiAccountDeletion> = query { connection ->
+        // Not /users, which also returns every live account's number and name: this reads the
+        // id, the app and the time only, so a pull of it holds nothing identifying.
+        connection.prepareStatement(
+            """
+            select u.id::text, u.audience, (extract(epoch from u.deleted_at) * 1000)::bigint
+              from users u
+             where u.deleted_at is not null
+             order by u.deleted_at, u.id
+             limit ? offset ?
+            """.trimIndent()
+        ).use { statement ->
+            statement.setInt(1, limit)
+            statement.setInt(2, offset)
+            statement.executeQuery().use { rows ->
+                val out = mutableListOf<ApiAccountDeletion>()
+                while (rows.next()) out += ApiAccountDeletion(
+                    accountId = rows.getString(1),
+                    app = deletionApp(rows.getString(2)),
+                    deletedAt = rows.getLong(3),
                 )
                 out
             }

@@ -1343,6 +1343,11 @@ class TrackerRouteTest {
             assertTrue("$path does not take the lock", source.contains(lock))
             assertTrue("$path locks another key", source.contains(key))
         }
+        // The deletion itself takes it in V47's function (row 93), by the id's text form.
+        assertTrue(
+            java.io.File("db/migrations/V47__delete_tracker_records.sql").readText()
+                .contains("PERFORM pg_advisory_xact_lock(hashtextextended('tracker:' || target::text, 0));"),
+        )
         val agree = java.io.File("src/main/kotlin/com/qualityverifier/server/terms/ConsentStore.kt").readText()
             .substringAfter("override suspend fun agreeTrackerTerms")
         assertTrue("agreeTrackerTerms inserts before it locks", agree.indexOf(lock) in 0 until agree.indexOf("insert into consents"))

@@ -96,6 +96,7 @@ class FakeApiStore(
     private val trackerDeletions: List<ApiTrackerDeletion> = emptyList(),
     private val studioChanges: List<ApiPieceStudioChange> = emptyList(),
     private val studioDays: List<ApiStudioDay> = emptyList(),
+    private val accountDeletions: List<com.qualityverifier.server.api.ApiAccountDeletion> = emptyList(),
 ) : ApiStore {
     var lastLimit: Int? = null
         private set
@@ -206,6 +207,11 @@ class FakeApiStore(
     override suspend fun trackerDeletions(limit: Int, offset: Int): List<ApiTrackerDeletion> {
         lastLimit = limit
         return trackerDeletions
+    }
+
+    override suspend fun accountDeletions(limit: Int, offset: Int): List<com.qualityverifier.server.api.ApiAccountDeletion> {
+        lastLimit = limit
+        return accountDeletions
     }
 
     override suspend fun photoExists(sha256: String): Boolean = sha256 in photos

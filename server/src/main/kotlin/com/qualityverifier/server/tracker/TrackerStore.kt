@@ -232,46 +232,28 @@ class PostgresTrackerStore(private val dataSource: DataSource) : TrackerStore {
     }
 
     override suspend fun deleteAll(userId: String, audience: Audience, appVersion: Int?): TrackerDeletion = tx { connection ->
-        connection.lockAccount(userId)
-        // ConsentStore.withdraw's statement, here so it shares this transaction and lock.
-        val withdrawn = connection.prepareStatement(
-            """
-            insert into consents (user_id, kind, action, audience, app_version)
-            select ?::uuid, 'tracker_send', 'withdrawn', ?, ?
-             where (select action from consents
-                     where user_id = ?::uuid and kind = 'tracker_send'
-                     order by id desc limit 1) = 'agreed'
-            """.trimIndent()
-        ).use { statement ->
+        // V47's function (row 93): the lock, the withdrawal of sending, both deletes and the
+        // tracker_deletions row, in this transaction. The restore step runs the same function,
+        // so a deletion repeated after a restore is the deletion the server made.
+        connection.prepareStatement(DELETE_TRACKER_RECORDS).use { statement ->
             statement.setString(1, userId)
             statement.setString(2, audience.id)
             statement.setNullableInt(3, appVersion)
-            statement.setString(4, userId)
-            statement.executeUpdate() > 0
-        }
-        fun delete(table: String): Int =
-            connection.prepareStatement("delete from $table where user_id = ?::uuid").use { statement ->
-                statement.setString(1, userId)
-                statement.executeUpdate()
+            statement.executeQuery().use { rows ->
+                check(rows.next()) { "delete_tracker_records answered no row" }
+                TrackerDeletion(
+                    transactions = rows.getInt(1),
+                    unreadDays = rows.getInt(2),
+                    sendingWithdrawn = rows.getBoolean(3),
+                )
             }
-        val deletion = TrackerDeletion(
-            transactions = delete("tracker_transactions"),
-            unreadDays = delete("tracker_unread_counts"),
-            sendingWithdrawn = withdrawn,
-        )
-        connection.prepareStatement(
-            """
-            insert into tracker_deletions (user_id, transactions_deleted, unread_days_deleted, app_version)
-            values (?::uuid, ?, ?, ?)
-            """.trimIndent()
-        ).use { statement ->
-            statement.setString(1, userId)
-            statement.setInt(2, deletion.transactions)
-            statement.setInt(3, deletion.unreadDays)
-            statement.setNullableInt(4, appVersion)
-            statement.executeUpdate()
         }
-        deletion
+    }
+
+    companion object {
+        /** V47's function, as TrackerStore and tools/reapply-deletions.sh call it. */
+        const val DELETE_TRACKER_RECORDS =
+            "select payments_deleted, daily_counts_deleted, sending_withdrawn from delete_tracker_records(?::uuid, ?, ?)"
     }
 }
 

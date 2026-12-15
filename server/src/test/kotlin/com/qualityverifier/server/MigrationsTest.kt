@@ -529,6 +529,43 @@ class MigrationsTest {
         )
     }
 
+    /**
+     * One deletion of ExpenseLog records (row 93): the server's deleteAll and the restore step
+     * both call V47's function, so a deletion repeated after a restore is the one the server made.
+     * V47's self-test proves the function on a database in the deploy rehearsal.
+     */
+    @Test
+    fun `row 93 - deleteAll and the restore step call V47's function`() {
+        val text = sqlOf(files.first { it.name == "V47__delete_tracker_records.sql" })
+        assertTrue(
+            "V47 does not define the function the store calls",
+            text.contains(
+                "CREATE FUNCTION delete_tracker_records(target uuid, account_audience text, deleting_app_version integer) " +
+                    "RETURNS TABLE (payments_deleted integer, daily_counts_deleted integer, sending_withdrawn boolean)",
+            ),
+        )
+        assertEquals(
+            "select payments_deleted, daily_counts_deleted, sending_withdrawn from delete_tracker_records(?::uuid, ?, ?)",
+            com.qualityverifier.server.tracker.PostgresTrackerStore.DELETE_TRACKER_RECORDS,
+        )
+        // Every step deleteAll took before, in its order, and the self-test's no-version call.
+        listOf(
+            "PERFORM pg_advisory_xact_lock(hashtextextended('tracker:' || target::text, 0));",
+            "INSERT INTO consents (user_id, kind, action, audience, app_version) SELECT target, 'tracker_send', 'withdrawn', account_audience, deleting_app_version",
+            "DELETE FROM tracker_transactions WHERE user_id = target;",
+            "DELETE FROM tracker_unread_counts WHERE user_id = target;",
+            "INSERT INTO tracker_deletions (user_id, transactions_deleted, unread_days_deleted, app_version) VALUES (target, payments, days, deleting_app_version);",
+            "delete_tracker_records(probe, 'fundi', NULL)",
+        ).fold(-1) { after, step ->
+            val at = text.indexOf(step)
+            assertTrue("V47 lacks, or reorders, '$step'", at > after)
+            at
+        }
+        val script = File("../tools/reapply-deletions.sh").readText()
+        assertTrue("the restore step does not call V47's function", script.contains("delete_tracker_records("))
+        assertTrue("the restore step does not call anonymise_user", script.contains("anonymise_user("))
+    }
+
     @Test
     fun `versions are sequential with no gaps or repeats`() {
         // A gap usually means a file was renamed and the old version is still recorded in

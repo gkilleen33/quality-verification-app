@@ -110,6 +110,32 @@ required, and whether unattended-upgrades is enabled and when it last ran. It in
 nothing and never reboots; a failure in the check is printed and does not fail the deploy.
 What it reports waits for a maintenance window outside pilot hours, after a snapshot.
 
+## Restoring from a backup, and repeating deletions (v0.7.3, row 93)
+
+A restore of a disk snapshot or a pre-deploy dump brings back every account deleted after the
+backup was made, and every person's ExpenseLog records deleted after it; the audit lines of
+those deletions go too, since they are in the same database. So every restore, including one
+after a failed deploy, is followed by repeating the deletions from the record of deletions kept
+off the server:
+
+1. Stop the service: `systemctl stop kagua`.
+2. Restore the snapshot or the dump. Note when that backup was made, in UTC.
+3. Run `bash tools/reapply-deletions.sh <record.csv> <backup time>`, for example
+   `bash tools/reapply-deletions.sh deletions.csv 2026-12-16T06:00:00Z`. It checks every line
+   of the record, shows the SQL, asks, and sends one SSM command that runs, as `postgres` and in
+   one transaction, `anonymise_user` for every account on the record and `delete_tracker_records`
+   (V47) for every ExpenseLog deletion made after the backup. It refuses while kagua is running.
+4. Start the service: `systemctl start kagua`.
+
+The record is a CSV with the header `account_id,app,deleted_at`: the account's internal id; its
+app, `kagua` or `fundi_bora` as `/api/v1/account-deletions` gives it, or `expenselog_records`
+for a deletion of ExpenseLog records alone (from `/api/v1/tracker-deletions`); and the time, as
+ISO-8601 in UTC. No name and no number. Nothing fills it yet: until a daily pull exists, it holds
+only what is pulled by hand. For a restore after a failed deploy, the database being replaced is
+still running, so pull both routes before restoring; the server's log also names each deletion
+by account id (`Account … marked deleted by its owner`, `Portal delete of account …`,
+`PesaLog records deleted on request for …`, `Portal delete of ExpenseLog records of account …`).
+
 ## Done
 
 - **TLS, 1 Sep 2026.** `https://kagua.gradykilleen.me` → 184.72.223.202. Let's Encrypt cert

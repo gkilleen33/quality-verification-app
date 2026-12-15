@@ -12,6 +12,7 @@ import com.qualityverifier.server.admin.deleteAccountPage
 import com.qualityverifier.server.admin.audienceNoun
 import com.qualityverifier.server.db.FeedbackStore
 import com.qualityverifier.server.api.ApiKeyStore
+import com.qualityverifier.server.api.deletionApp
 import com.qualityverifier.server.admin.apiKeysPage
 import com.qualityverifier.server.admin.AdminStore
 import com.qualityverifier.server.admin.Enrolment
@@ -1016,11 +1017,11 @@ private const val EXPENSELOG = "ExpenseLog"
  */
 internal const val SEARCHED_BY_PHONE = "searched by phone number"
 
-/** The app in a deletion's audit line (rows 73 and 89): its name as a key, not the audience id. */
-private fun auditApp(audience: Audience): String = when (audience) {
-    Audience.BUYER -> "kagua"
-    Audience.FUNDI -> "fundi_bora"
-}
+/**
+ * The app in a deletion's audit line (rows 73 and 89): its name as a key, not the audience id,
+ * and the name the record of deletions and the data API use (row 93).
+ */
+private fun auditApp(audience: Audience): String = deletionApp(audience)
 
 /** The Users list's notice after a deletion (row 73). */
 private fun deletedMessage(user: UserRow, deleted: AccountDeleted): String = when {
