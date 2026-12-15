@@ -180,10 +180,9 @@ class TermsTextTest {
     }
 
     @Test
-    fun `row 84 - the current terms are published, at the hash computed when they were approved`() {
-        val version = TrackerConsentText.TERMS_VERSION
-        assertEquals("2026-12-11", version)
-        val entry = index.single { it.app == TermsApp.TRACKER.id && it.version == version && it.language == "en" }
+    fun `row 84 - the 2026-12-11 terms are published, at the hash computed when they were approved`() {
+        // The current terms until row 96's of 2026-12-15; kept for the agreements made to them.
+        val entry = index.single { it.app == TermsApp.TRACKER.id && it.version == "2026-12-11" && it.language == "en" }
         // From the 2026-11-24 bytes by the approved replacements (11 December 2026).
         assertEquals("8caf3e7ef74d3231ad7d7ec98f5cbc4c4685b89a2848f0c1a2daa3169a6f5ae5", entry.sha256)
         assertEquals(entry.sha256, sha256Hex(File(folder, entry.path).readBytes()))
@@ -196,6 +195,64 @@ class TermsTextTest {
             "bd63f32ccfefc3abdd9dcb65172d32ec95d08142d21af2f3d61519fe7e64ef44",
             index.single { it.app == TermsApp.TRACKER.id && it.version == "2026-11-24" }.sha256,
         )
+    }
+
+    // ------------------------------------------------------------ row 96: 2026-12-15
+
+    @Test
+    fun `row 96 - the new terms are in terms index with their hash, and the server finds them`() {
+        val version = TrackerConsentText.TERMS_VERSION
+        assertEquals("2026-12-15", version)
+        val entry = index.single { it.app == TermsApp.TRACKER.id && it.version == version && it.language == "en" }
+        // From the 2026-12-11 bytes by the eight approved replacements (15 December 2026).
+        assertEquals("2b92184cd732b191385a023927cc3d5105311b5a799a09307604e955dd914705", entry.sha256)
+        val bytes = File(folder, entry.path).readBytes()
+        assertEquals(entry.sha256, sha256Hex(bytes))
+        assertEquals(7_547, bytes.size)
+        val texts = TermsTexts.fromIndex(File(folder, "index.txt").readText()) { path ->
+            File(folder, path).takeIf { it.exists() }?.readBytes()
+        }
+        assertEquals(entry.sha256, texts.file(TermsApp.TRACKER, version, TermsLanguage.ENGLISH)?.sha256)
+        // The earlier text stays, for the agreements made to it.
+        assertNotNull(texts.file(TermsApp.TRACKER, "2026-12-11", TermsLanguage.ENGLISH))
+    }
+
+    @Test
+    fun `row 96 - the new terms say sending starts when they are accepted, and stays off once turned off`() {
+        val text = currentTracker
+        listOf(
+            "When you accept these terms, ExpenseLog starts reading your mobile money notifications and sending " +
+                "your payment records to DIL, as sections 2 to 5 describe. You can turn reading or sending off at " +
+                "any time in Settings, and keep using the app (section 8).",
+            "- It sends these records to DIL's research server, unless you turn sending off in Settings.",
+            "After you accept these terms, ExpenseLog asks you to turn notification access on. It cannot read " +
+                "anything until you do.",
+            "**Kept on your phone, while reading is on:**",
+            "**Sent to DIL's server, while sending is on:**",
+            "## 8. Your choices\n\nReading and sending start when you accept these terms. You can stop either " +
+                "at any time:\n\n- **Stop reading:**",
+            "Accepting new terms does not turn reading or sending back on if you turned it off.",
+        ).forEach { assertTrue("the 2026-12-15 terms lack '$it'", text.contains(it)) }
+        assertTrue("the new terms still ask for a separate yes", !text.contains("If you agree, it sends"))
+    }
+
+    @Test
+    fun `row 96 - the terms screen shows section 8's new sentence before its list`() {
+        // Parsed as the phone parses it (TermsDocument, :shared).
+        val blocks = com.qualityverifier.text.TermsDocument.parse(currentTracker).blocks
+        val heading = blocks.indexOfFirst {
+            it is com.qualityverifier.text.MdBlock.Heading && it.content.text == "8. Your choices"
+        }
+        assertTrue("no section 8 heading", heading >= 0)
+        val paragraph = blocks[heading + 1]
+        assertTrue("section 8 opens with $paragraph", paragraph is com.qualityverifier.text.MdBlock.Paragraph)
+        assertEquals(
+            "Reading and sending start when you accept these terms. You can stop either at any time:",
+            (paragraph as com.qualityverifier.text.MdBlock.Paragraph).content.text,
+        )
+        val first = blocks[heading + 2]
+        assertTrue("the list does not follow: $first", first is com.qualityverifier.text.MdBlock.Bullet)
+        assertTrue((first as com.qualityverifier.text.MdBlock.Bullet).content.text.startsWith("Stop reading:"))
     }
 
     @Test

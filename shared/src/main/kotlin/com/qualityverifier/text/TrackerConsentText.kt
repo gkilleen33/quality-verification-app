@@ -33,8 +33,14 @@ object TrackerConsentText {
      * bracketed notes to the drafter are gone with nothing in their place (row 84), and
      * sections 1, 6 and 7 say DIL uses the records to improve the app as well as for research
      * (row 85). Every account accepts the terms again before anything more is sent.
+     *
+     * 2026-12-15 (row 96; Nathan, 15 December 2026): accepting the terms turns reading and
+     * sending on, with no separate question, and sections 1, 2, 3, 5, 8 and 13 say so; a person
+     * can turn either off in Settings, and accepting later terms does not turn it back on. The
+     * server records the reading and sending agreements with the two boxes
+     * (ConsentStore.agreeTrackerTerms). Every account accepts the terms again.
      */
-    const val TERMS_VERSION = "2026-12-11"
+    const val TERMS_VERSION = "2026-12-15"
 
     /**
      * The label stored in `consents.version` for both questions.
@@ -56,8 +62,13 @@ object TrackerConsentText {
      * agreement to either is still recorded, as what its person saw, but lets nothing be sent
      * until the person agrees to the current wording. Reading has no such set: its wording
      * changed only by the app's name, so an agreement to read of any version stands.
+     *
+     * The second member is not a question: it is the terms of 2026-12-15 (row 96), under which
+     * accepting the terms is itself the agreement to send, recorded with the terms' version.
+     * Written out rather than as [TERMS_VERSION]: a later terms version adds its own label here,
+     * or the accounts that agreed under it would be asked the sending question again.
      */
-    val SEND_VERSIONS_IN_FORCE: Set<String> = setOf(VERSION)
+    val SEND_VERSIONS_IN_FORCE: Set<String> = setOf(VERSION, "2026-12-15")
 
     /** The language stored in `consents.language`. */
     const val LANGUAGE = "en"
