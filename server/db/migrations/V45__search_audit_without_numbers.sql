@@ -18,10 +18,14 @@
 -- "Wanjiru" and "2020 Furniture" are not. No other action's lines are touched.
 --
 -- ROLLBACK. The replacement cannot be undone, by design: the numbers are gone from the table.
--- The pre-deploy dump tools/deploy.sh writes before applying this still holds the old lines,
--- until that dump is removed (row 92: two days). Reverting the code is unaffected: the old
+-- The backups still hold the old lines until each is removed or expires: the pre-deploy dump
+-- tools/deploy.sh writes before applying this, the dumps of earlier deploys, and the daily
+-- disk snapshots (admin-delete plan v2, section 11). Reverting the code is unaffected: the old
 -- route writes the search as typed again, and nothing reads these details. To revert, revert
 -- the code; the row 'V45__search_audit_without_numbers' in schema_migrations can stay.
+--
+-- A search made between this migration and the new jar's start, usually under a minute, is
+-- written as typed by the old jar.
 --
 -- The server tests have no database, so the rule is proved by the self-test below, which
 -- tools/deploy.sh runs in its rolled-back rehearsal, before the replacement itself. The

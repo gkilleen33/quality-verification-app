@@ -489,7 +489,9 @@ class MigrationsTest {
             com.qualityverifier.server.routes.SEARCHED_BY_PHONE,
             found[1].groupValues[1],
         )
-        // Java's \s, named one by one, plus the brackets, the dot and the hyphen.
+        // Java's \s, named one by one, plus the brackets, the dot and the hyphen: the SQL below
+        // is that pattern only while normalisePhone's is this one.
+        assertEquals("""[\s().-]""", com.qualityverifier.server.routes.PHONE_SEPARATORS.pattern)
         assertTrue(
             "V45 removes other characters than normalisePhone: ${found[1].groupValues[2]}",
             found[1].groupValues[2].contains(

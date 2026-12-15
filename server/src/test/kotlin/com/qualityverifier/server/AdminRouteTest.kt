@@ -1294,6 +1294,7 @@ class AdminRouteTest {
         app.signIn()
 
         app.get("/admin/users?q=Wanjiru")
+        assertEquals("Wanjiru", store.sawSearch)
         app.get("/admin/users?q=2020%20Furniture")
 
         assertEquals("2020 Furniture", store.sawSearch)
@@ -1307,7 +1308,7 @@ class AdminRouteTest {
     fun `row 73 - phone-shaped is digits with an optional plus once separators are gone`() {
         listOf("0712 345 678", "+254712345678", "0712", "(0712) 345-678", "0712.345.678", "0712\t345")
             .forEach { assertTrue("'$it' is phone-shaped", com.qualityverifier.server.routes.isPhoneShaped(it)) }
-        listOf("Wanjiru", "2020 Furniture", "+", "", "()", "0712x", "++254712", "0712 345")
+        listOf("Wanjiru", "2020 Furniture", "+", "", "()", "0712x", "++254712", "0712${Char(0xA0)}345")
             .forEach { assertFalse("'$it' is not phone-shaped", com.qualityverifier.server.routes.isPhoneShaped(it)) }
     }
 

@@ -211,9 +211,10 @@ fun normalisePhone(raw: String): String {
 /**
  * What [normalisePhone] removes before anything else: spaces, brackets, dots and hyphens.
  * Java's `\s` is the six ASCII spaces only (space, tab, line feed, vertical tab, form feed,
- * carriage return), which V45 names one by one in SQL.
+ * carriage return), which V45 names one by one in SQL. Internal so MigrationsTest can hold
+ * the two together.
  */
-private val PHONE_SEPARATORS = Regex("""[\s().-]""")
+internal val PHONE_SEPARATORS = Regex("""[\s().-]""")
 
 /**
  * Whether [raw] is a phone number, whole or in part, as an admin types one into the portal's
@@ -223,8 +224,8 @@ private val PHONE_SEPARATORS = Regex("""[\s().-]""")
  *
  * One rule decides both what the search sends to the database ([normalisePhone] first) and
  * what the audit trail records ("searched by phone number", never the digits), so the two
- * cannot disagree. V45 applied the same rule in SQL to the searches recorded before it;
- * change one and the other has to change with it.
+ * cannot disagree. V45 applied the same rule in SQL to the searches recorded before it; a
+ * later change to the rule needs its own migration for the lines recorded under this one.
  */
 fun isPhoneShaped(raw: String): Boolean =
     raw.replace(PHONE_SEPARATORS, "").matches(Regex("""\+?\d+"""))
