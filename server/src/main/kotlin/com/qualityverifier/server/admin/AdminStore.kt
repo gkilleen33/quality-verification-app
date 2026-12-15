@@ -98,7 +98,7 @@ data class UserRow(
 data class AccountForDeletion(
     val user: UserRow,
     /**
-     * A Fundi Bora account's Kagua shop account (V43, row 53) that is not deleted yet.
+     * A Fundi Bora account's Kagua shop account (V43, row 53) that is not anonymised yet.
      * anonymise_user deletes it with the account, so the page has to say so first.
      */
     val hasLiveShop: Boolean,
@@ -345,7 +345,8 @@ class PostgresAdminStore(private val dataSource: DataSource) : AdminStore {
 
     /**
      * [query] in one transaction, as PostgresAuthStore's. Only [deleteAccount] needs it: its
-     * count of linked shop accounts must see the rows anonymise_user is about to change.
+     * count of the shop accounts anonymise_user deleted reads now(), which is the same value
+     * only inside the call's own transaction.
      */
     private suspend fun <T> tx(block: (Connection) -> T): T = withContext(Dispatchers.IO) {
         dataSource.connection.use { connection ->
@@ -738,7 +739,8 @@ class PostgresAdminStore(private val dataSource: DataSource) : AdminStore {
                    (u.deleted_at is not null),
                    u.is_tester, u.audience, u.shop_mode,
                    u.shop_of_user_id::text, o.phone,
-                   exists (select 1 from users l where l.shop_of_user_id = u.id and l.deleted_at is null),
+                   -- The test anonymise_user applies to the shop it deletes with the account (V43).
+                   exists (select 1 from users l where l.shop_of_user_id = u.id and l.anonymised_at is null),
                    (select count(*)::int from tracker_transactions t where t.user_id = u.id),
                    (select count(*)::int from tracker_unread_counts c where c.user_id = u.id)
             from users u
@@ -774,21 +776,23 @@ class PostgresAdminStore(private val dataSource: DataSource) : AdminStore {
     }
 
     override suspend fun deleteAccount(userId: String): AccountDeleted = tx { connection ->
-        // Counted before the call, in its transaction: afterwards the shop account is
-        // anonymised too, and nothing tells it apart from one deleted earlier.
-        val liveShops = connection.prepareStatement(
-            "select count(*)::int from users where shop_of_user_id = ?::uuid and anonymised_at is null"
-        ).use { statement ->
-            statement.setString(1, userId)
-            statement.executeQuery().use { rows -> if (rows.next()) rows.getInt(1) else 0 }
-        }
         // The app's own statement (PostgresAuthStore.markAccountDeleted), with its answer kept.
         // No update or delete here: anonymise_user is the deletion.
         val anonymised = connection.prepareStatement("select anonymise_user(?::uuid)").use { statement ->
             statement.setString(1, userId)
             statement.executeQuery().use { rows -> rows.next() && rows.getBoolean(1) }
         }
-        AccountDeleted(anonymised = anonymised, linkedShopDeleted = liveShops > 0)
+        // The shop accounts this call anonymised, counted after it: anonymise_user stamps
+        // anonymised_at with now(), which is this transaction's start time. Counted before the
+        // call, a shop that the person's own "Delete my account" anonymised a moment earlier
+        // would be reported as deleted here too.
+        val shopsDeleted = connection.prepareStatement(
+            "select count(*)::int from users where shop_of_user_id = ?::uuid and anonymised_at = now()"
+        ).use { statement ->
+            statement.setString(1, userId)
+            statement.executeQuery().use { rows -> if (rows.next()) rows.getInt(1) else 0 }
+        }
+        AccountDeleted(anonymised = anonymised, linkedShopDeleted = shopsDeleted > 0)
     }
 
     override suspend fun revokeInvite(code: String): Boolean = query { connection ->
