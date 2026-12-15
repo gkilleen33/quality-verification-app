@@ -155,7 +155,14 @@ class FakeApi : TrackerApi {
         return true
     }
 
-    override suspend fun answers() = QuestionAnswers(readAgreed = "tracker_read" in agreed, sendAgreed = "tracker_send" in agreed)
+    /** The server's `send_asked_again` (row 86): an agreement to an older sending question. */
+    var sendAskedAgain = false
+
+    override suspend fun answers(): QuestionAnswers? = if (!online) null else QuestionAnswers(
+        readAgreed = "tracker_read" in agreed,
+        sendAgreed = "tracker_send" in agreed && !sendAskedAgain,
+        sendAskedAgain = sendAskedAgain,
+    )
 
     override suspend fun deleteRecords(): DeleteOutcome {
         if (!online) return DeleteOutcome.Offline

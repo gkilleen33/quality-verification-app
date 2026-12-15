@@ -49,6 +49,13 @@ object WorkerPages {
          * nothing or gave no verdict or diagnosis; null when they cannot be known.
          */
         val problems: List<Problem>?,
+        /**
+         * The number in the piece's line, "3 improvements · checked 20 Nov": the rows of the
+         * assessment's improvement list, as Home counts them (v0.7.2, row 79;
+         * `ImprovementCount`). Defaults to the number of [problems], for a caller with no
+         * replies to count rows from.
+         */
+        val improvements: Int? = problems?.size,
     )
 
     /** What the page is narrowed to: one piece, and assessments started within the days. */

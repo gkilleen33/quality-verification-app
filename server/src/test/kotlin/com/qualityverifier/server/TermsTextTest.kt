@@ -84,10 +84,11 @@ class TermsTextTest {
     }
 
     @Test
-    fun `PesaLog's English text is sections 1 to 14, at the version the tracker routes require`() {
+    fun `ExpenseLog's English text is sections 1 to 14, at the version the tracker routes require`() {
         val version = TrackerConsentText.TERMS_VERSION
         val text = File(folder, "${TermsApp.TRACKER.id}/$version/en.md").readText()
-        assertTrue(text.startsWith("# PesaLog: Terms of Use and Privacy Notice\n"))
+        // Called PesaLog until 2026-12-11 (row 82).
+        assertTrue(text.startsWith("# ExpenseLog: Terms of Use and Privacy Notice\n"))
         assertTrue(text.contains("\nVersion: $version\n"))
         (1..14).forEach { section ->
             assertTrue("section $section is missing", Regex("""(?m)^## $section\. """).containsMatchIn(text))
@@ -106,21 +107,95 @@ class TermsTextTest {
         val text = File(folder, "${TermsApp.TRACKER.id}/${TrackerConsentText.TERMS_VERSION}/en.md").readText()
         val kept = text.substringAfter("**Kept on your phone").substringBefore("**Sent to")
         val sent = text.substringAfter("**Sent to DIL's server").substringBefore("## 6.")
+        // The app's name in them is ExpenseLog from 2026-12-11 (row 82).
         assertTrue(
             kept.contains(
-                "PesaLog keeps the name and number only to show you who each payment was with, so you can " +
+                "ExpenseLog keeps the name and number only to show you who each payment was with, so you can " +
                     "follow how your business is doing",
             ),
         )
         assertTrue(
             sent.contains(
-                "PesaLog sends the other person's name or number to the server so that the server can replace " +
+                "ExpenseLog sends the other person's name or number to the server so that the server can replace " +
                     "them with secure codes, made from the name, the number, and part of the number. The server " +
                     "never stores the real name or phone number",
             ),
         )
         assertTrue("the codes are called encrypted", !(kept + sent).contains("encrypt", ignoreCase = true))
         assertTrue(index.any { it.app == TermsApp.TRACKER.id && it.version == "2026-11" })
+    }
+
+    // ------------------------------------------------------------ rows 84 and 85: 2026-12-11
+
+    private val currentTracker: String
+        get() = File(folder, "${TermsApp.TRACKER.id}/${TrackerConsentText.TERMS_VERSION}/en.md").readText()
+
+    /** The six notes to the drafter that 2026-11 and 2026-11-24 carried in their text. */
+    private val draftingNotes = listOf(
+        "[study title; IRB protocol number]",
+        "[Whether declining or stopping affects participation in the study or use of Fundi Bora.]",
+        "[Whether records with names removed will be shared with other researchers or a data archive.]",
+        "[Any effect on study payments.]",
+        "[retention period after the study ends]",
+        "[IRB contact for questions about your rights as a research participant.]",
+    )
+
+    @Test
+    fun `row 84 - ExpenseLog's terms hold no bracket`() {
+        val text = currentTracker
+        assertTrue("the current terms hold a [", '[' !in text)
+        assertTrue("the current terms hold a ]", ']' !in text)
+        // Nothing in their place (Nathan, 11 December 2026): each sentence ends where its note began.
+        listOf(
+            "an academic research study of furniture businesses in Kenya. ExpenseLog exists",
+            "Using ExpenseLog is voluntary.\n",
+            "DIL shares information with others only when the law requires it.\n",
+            "None of these choices costs you anything.\n",
+            "DIL keeps your records on the server until you delete them.\n",
+            "(www.odpc.go.ke).\n",
+        ).forEach { assertTrue("the current terms lack '$it'", text.contains(it)) }
+        // The published 2026-11-24 text, which agreements were made to, keeps them.
+        val published = File(folder, "${TermsApp.TRACKER.id}/2026-11-24/en.md").readText()
+        draftingNotes.forEach { assertTrue("2026-11-24 lost '$it'", published.contains(it)) }
+    }
+
+    @Test
+    fun `row 85 - ExpenseLog's terms say the records improve the app`() {
+        val text = currentTracker
+        assertTrue(text.contains("to improve ExpenseLog"))
+        assertTrue(text.contains("to improve the app's functionality"))
+        assertTrue("the current terms say research only", !text.contains("research only"))
+        // Sections 1, 6 and 7, word for word as Nathan approved them on 11 December 2026.
+        val section1 = text.substringAfter("## 1. ").substringBefore("## 2. ")
+        val section6 = text.substringAfter("## 6. ").substringBefore("## 7. ")
+        val section7 = text.substringAfter("## 7. ").substringBefore("## 8. ")
+        assertTrue(section1.contains("DIL uses those payment records for the research and to improve ExpenseLog."))
+        assertTrue(section6.contains("DIL uses the information to improve the app's functionality and for academic research:"))
+        assertTrue(
+            section7.contains(
+                "**DIL staff** are bound by confidentiality and use your records to improve the app's " +
+                    "functionality and for the research in section 6.",
+            ),
+        )
+    }
+
+    @Test
+    fun `row 84 - the current terms are published, at the hash computed when they were approved`() {
+        val version = TrackerConsentText.TERMS_VERSION
+        assertEquals("2026-12-11", version)
+        val entry = index.single { it.app == TermsApp.TRACKER.id && it.version == version && it.language == "en" }
+        // From the 2026-11-24 bytes by the approved replacements (11 December 2026).
+        assertEquals("8caf3e7ef74d3231ad7d7ec98f5cbc4c4685b89a2848f0c1a2daa3169a6f5ae5", entry.sha256)
+        assertEquals(entry.sha256, sha256Hex(File(folder, entry.path).readBytes()))
+        // The two earlier texts stay listed, at the hashes their agreements recorded.
+        assertEquals(
+            "e1e03456d0896c41d5c86474d333c69c25d13bb1a045c8d29d1d0b9d15847bb3",
+            index.single { it.app == TermsApp.TRACKER.id && it.version == "2026-11" }.sha256,
+        )
+        assertEquals(
+            "bd63f32ccfefc3abdd9dcb65172d32ec95d08142d21af2f3d61519fe7e64ef44",
+            index.single { it.app == TermsApp.TRACKER.id && it.version == "2026-11-24" }.sha256,
+        )
     }
 
     @Test

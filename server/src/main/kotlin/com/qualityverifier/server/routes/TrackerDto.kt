@@ -17,7 +17,18 @@ data class TrackerStatusResponse(
     /** Whether the newest tracker_transfer row is an agreement. */
     @SerialName("transfer_agreed") val transferAgreed: Boolean,
     @SerialName("read_agreed") val readAgreed: Boolean,
+    /**
+     * Whether the newest tracker_send row is an agreement to a wording still in force (row 86).
+     * An agreement to an older wording reads false here, so a phone signing in does not turn
+     * sending on from it.
+     */
     @SerialName("send_agreed") val sendAgreed: Boolean,
+    /**
+     * True when the newest tracker_send row is an agreement to an older wording, which said
+     * "academic research only" (row 86): ExpenseLog 0.3.0 asks the sending question again.
+     * Older builds ignore a field they do not know.
+     */
+    @SerialName("send_asked_again") val sendAskedAgain: Boolean,
 )
 
 /** `POST /v1/tracker/transactions`: a batch of parsed transactions. */

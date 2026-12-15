@@ -35,8 +35,12 @@ val hasReleaseSigning = extra["hasReleaseSigning"] as Boolean
  * The app's name as people see it, in one place: the launcher label and every screen read
  * it from here. The terms and the two questions name it too, but those are published texts
  * with hashes, and a new name there is a new version of each.
+ *
+ * ExpenseLog from 2026-12-11 (row 82): the Kenyan business registrar refuses "PESA" in a
+ * business name. The application id, the module and every name a program reads stay as they
+ * were, so an installed copy updates in place and keeps its records.
  */
-val displayName = "PesaLog"
+val displayName = "ExpenseLog"
 
 android {
     namespace = "com.qualityverifier.tracker"
@@ -48,8 +52,8 @@ android {
         targetSdk = 36
         // Its own numbers, from 1: the server keeps a latest and a minimum per app id
         // (X-App-Id: tracker), so they never need to match Kagua's or Fundi Bora's.
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
 
         buildConfigField("String", "SERVER_BASE_URL", "\"https://kagua.gradykilleen.me/\"")
         buildConfigField("String", "DISPLAY_NAME", "\"$displayName\"")

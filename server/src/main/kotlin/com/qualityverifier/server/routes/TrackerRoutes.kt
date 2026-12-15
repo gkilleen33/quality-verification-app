@@ -45,7 +45,8 @@ private val log = LoggerFactory.getLogger("com.qualityverifier.server.tracker")
  * status and deletion routes need only the account: status is how the phone learns what is
  * missing, and a person who has withdrawn everything must still be able to delete. The three
  * data routes also need a current agreement to PesaLog's terms, and a newest `tracker_send`
- * row that is an agreement, which the store checks again under its lock (TrackerStore).
+ * row that is an agreement to a wording still in force (row 86), which the store checks again
+ * under its lock (TrackerStore).
  *
  * The data routes are mounted only with the HMAC key ([coder] not null), as the M-Pesa
  * routes are: without it a counterparty could only be stored in the clear, so they answer
@@ -63,7 +64,8 @@ fun Route.trackerRoutes(store: TrackerStore, coder: CounterpartyCoder?, auth: Au
                     terms = status.version?.let { terms.describe(TermsApp.TRACKER, it) },
                     transferAgreed = status.transferAgreed,
                     readAgreed = terms.gate.agreed(userId, ConsentKind.TRACKER_READ),
-                    sendAgreed = terms.gate.agreed(userId, ConsentKind.TRACKER_SEND),
+                    sendAgreed = terms.gate.trackerSendingInForce(userId),
+                    sendAskedAgain = terms.gate.trackerSendingAskedAgain(userId),
                 ),
             )
         }
@@ -217,7 +219,9 @@ private suspend fun ApplicationCall.trackerAccount(auth: AuthStore): String? {
 
 /**
  * As [trackerAccount], and the account has agreed to PesaLog's current terms and its newest
- * `tracker_send` row is an agreement.
+ * `tracker_send` row is an agreement to a wording still in force (row 86). An agreement to an
+ * older wording is refused with the same code as none, so PesaLog 0.2.0 turns sending off as
+ * it always has on that code.
  */
 private suspend fun ApplicationCall.trackerSender(auth: AuthStore, terms: Terms): String? {
     val userId = trackerAccount(auth) ?: return null
@@ -226,7 +230,7 @@ private suspend fun ApplicationCall.trackerSender(auth: AuthStore, terms: Terms)
         respond(HttpStatusCode.Forbidden, ErrorResponse("tracker_terms_required"))
         return null
     }
-    if (!terms.gate.agreed(userId, ConsentKind.TRACKER_SEND)) {
+    if (!terms.gate.trackerSendingInForce(userId)) {
         log.warn("PesaLog upload refused for {}: no current agreement to send", userId)
         respond(HttpStatusCode.Forbidden, ErrorResponse("tracker_send_required"))
         return null

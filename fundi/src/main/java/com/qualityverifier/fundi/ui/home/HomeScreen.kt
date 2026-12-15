@@ -42,6 +42,7 @@ import com.qualityverifier.ui.parts.RowCard
 import com.qualityverifier.ui.parts.SettingsMenuItem
 import com.qualityverifier.ui.parts.StatusBox
 import com.qualityverifier.ui.parts.StatusKind
+import com.qualityverifier.ui.parts.StillGettingLine
 import com.qualityverifier.ui.parts.Wordmark
 import com.qualityverifier.ui.settings.AccountMenu
 import com.qualityverifier.ui.settings.AccountMenuWords
@@ -80,6 +81,7 @@ fun HomeScreen(
     val update by container.appVersionCheck.state.collectAsState()
     val status by model.syncStatus.collectAsState()
     val syncing by model.syncing.collectAsState()
+    val gettingPieces by model.gettingPieces.collectAsState()
     val unsent by model.unsent.collectAsState()
     var menuOpen by rememberSaveable { mutableStateOf(false) }
 
@@ -158,6 +160,11 @@ fun HomeScreen(
                 onClick = onNewPiece,
                 icon = Icons.Filled.PhotoCamera,
             )
+        }
+        // After a sign-in the pieces download one at a time (row 81): said above the list
+        // until the first download has finished, so three pieces do not read as all of them.
+        if (gettingPieces) {
+            item { StillGettingLine(words.gettingPieces) }
         }
         item {
             if (loaded != null && pieces.isEmpty()) {

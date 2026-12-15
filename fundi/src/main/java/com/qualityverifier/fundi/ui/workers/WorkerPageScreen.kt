@@ -194,7 +194,7 @@ object WorkerPageRows {
                 pieceId = piece.pieceId,
                 title = piece.latest.pieceLabel ?: piece.latest.itemType.homeLabel,
                 // The same line as Home's, "Not finished" for an assessment with no reply.
-                line = PieceLines.line(PieceAssessment(newest?.summary ?: piece.latest, newest?.problems?.size, newest?.purpose)),
+                line = PieceLines.line(PieceAssessment(newest?.summary ?: piece.latest, newest?.improvements, newest?.purpose)),
             )
         }
 

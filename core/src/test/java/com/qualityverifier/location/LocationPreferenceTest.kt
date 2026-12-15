@@ -80,6 +80,12 @@ class LocationPreferenceTest {
         override fun record(userId: String) {
             recorded = userId
         }
+        // No deleted account in these tests (row 76), so no clear is ever owed.
+        override fun clearOwed() = false
+        override fun oweClear() = Unit
+        override fun forget() {
+            recorded = null
+        }
     }
 
     /** Booleans are all [LocationPreference] stores; the rest is there to satisfy the interface. */

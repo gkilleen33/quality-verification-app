@@ -81,10 +81,14 @@ fun AccountMenu(
     // Its own key: the password screen's view model is the same class, and a failed deletion's
     // message must never show there.
     val viewModel: SettingsViewModel = viewModel(key = "accountMenu", factory = SettingsViewModel.factory(container))
-    val busy by viewModel.busy.collectAsState()
+    val requestBusy by viewModel.busy.collectAsState()
     val message by viewModel.message.collectAsState()
     val deleted by viewModel.accountDeleted.collectAsState()
     LaunchedEffect(deleted) { if (deleted) onAccountDeleted() }
+    // Busy until the app leaves for its first screen (row 76): once the server confirms, the
+    // phone's copy is cleared before the tokens go, and the menu must not come back over a
+    // list that is emptying.
+    val busy = requestBusy || deleted
 
     val preference = container.locationPreference
     // What is recorded, not the stored switch alone, as LocationOptIn draws it.

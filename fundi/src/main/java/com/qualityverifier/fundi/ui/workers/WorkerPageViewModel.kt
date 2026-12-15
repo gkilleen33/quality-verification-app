@@ -16,6 +16,7 @@ import com.qualityverifier.domain.Worker
 import com.qualityverifier.domain.WorkerDetails
 import com.qualityverifier.domain.WorkerNames
 import com.qualityverifier.domain.WorkerPiece
+import com.qualityverifier.fundi.ui.home.ImprovementCount
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -96,10 +97,13 @@ class WorkerPageViewModel(
     val pieces: StateFlow<List<WorkerPages.Piece>?> =
         combine(summaries, workers.observeNamedOn(workerId)) { list, namings ->
             WorkerPages.build(list, namings) { summary ->
+                val messages = messagesOf(summary.id)
                 WorkerPages.Assessment(
                     summary = summary,
                     purpose = intakeCodeOf(summary.id)?.let(FundiIntake::decode)?.second,
-                    problems = WorkerPages.problemsIn(messagesOf(summary.id)),
+                    problems = WorkerPages.problemsIn(messages),
+                    // The piece's line shows the same number as Home's (row 79).
+                    improvements = ImprovementCount.of(messages),
                 )
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)

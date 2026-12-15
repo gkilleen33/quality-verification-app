@@ -37,9 +37,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.qualityverifier.di.AppContainer
 import com.qualityverifier.text.AuthLabels
@@ -65,6 +69,11 @@ import com.qualityverifier.ui.location.LocationOptIn
  *   Bora passes the control that withdraws its agreement to send data to the United
  *   States; Kagua passes nothing, so its screen is unchanged. A slot rather than a flag,
  *   because the wording, the confirmation and the request are Fundi Bora's alone.
+ * @param privacyPolicy an app's link to its privacy policy, shown above the deletion section
+ *   and told whether it may be pressed. Kagua passes its link (row 83): a shop's tablet has
+ *   no gear menu, so this screen is where its owner, about to delete the account, can read
+ *   the policy. Fundi Bora passes nothing; its terms page carries its privacy text. A slot,
+ *   because the page and the way it opens are Kagua's, in a module this one cannot see.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,13 +84,17 @@ fun SettingsScreen(
     onAccountDeleted: () -> Unit,
     onSignOut: (() -> Unit)? = null,
     agreementSection: (@Composable () -> Unit)? = null,
+    privacyPolicy: (@Composable (enabled: Boolean) -> Unit)? = null,
 ) {
     val viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(container))
 
-    val busy by viewModel.busy.collectAsState()
+    val requestBusy by viewModel.busy.collectAsState()
     val message by viewModel.message.collectAsState()
     val changed by viewModel.passwordChanged.collectAsState()
     val deleted by viewModel.accountDeleted.collectAsState()
+    // Busy until the app leaves for its first screen (row 76): once the server confirms, the
+    // phone's copy is cleared before the tokens go, and nothing here may be pressed meanwhile.
+    val busy = requestBusy || deleted
 
     var current by remember { mutableStateOf("") }
     var next by remember { mutableStateOf("") }
@@ -201,6 +214,13 @@ fun SettingsScreen(
                 ) { Text(labels.signOut) }
             }
 
+            // Not pressable while a request is in flight, like every other control here: it
+            // would take the person to the browser mid-deletion (row 76's guard).
+            if (privacyPolicy != null) {
+                Spacer(Modifier.height(28.dp))
+                privacyPolicy(!busy)
+            }
+
             Spacer(Modifier.height(28.dp))
             Text(labels.deleteAccount, style = MaterialTheme.typography.titleMedium)
             Text(
@@ -242,6 +262,20 @@ fun SettingsScreen(
                 TextButton(onClick = { confirmingDelete = false }) { Text(labels.keepAccount) }
             },
         )
+    }
+
+    // The server has deleted the account and the phone's copy is being cleared (row 76).
+    // Over the whole screen, so nothing under it can be pressed meanwhile: the location
+    // switch would otherwise store an answer on a phone that is about to be nobody's. It
+    // goes when the app leaves for its first screen.
+    if (deleted) {
+        Dialog(
+            onDismissRequest = {},
+            properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+        ) {
+            // Read by TalkBack, which says nothing for a spinner alone.
+            CircularProgressIndicator(Modifier.semantics { contentDescription = labels.deleteAccount })
+        }
     }
 
     // The same dialog as Kagua's Profile, worded from the same labels. Confirmed rather

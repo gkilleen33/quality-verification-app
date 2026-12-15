@@ -5,6 +5,7 @@ import android.os.Build
 import android.util.Log
 import androidx.room.Room
 import com.qualityverifier.data.auth.AuthClient
+import com.qualityverifier.data.auth.DeletedAccountClear
 import com.qualityverifier.data.auth.EncryptedPrefsTokenStore
 import com.qualityverifier.data.auth.HeldTokenStore
 import com.qualityverifier.data.auth.LocalAccountGuard
@@ -241,6 +242,8 @@ class AppContainer(
         // token is revoked. Model only; nothing that identifies a person.
         deviceName = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})",
         onSignedIn = { appVersionCheck.check() },
+        // A sign-in has a first download to wait for, and Home says so until it ends (row 81).
+        afterEntering = { bySignIn -> assessmentSync.entered(bySignIn) },
         beforeSaving = { userId ->
             // A push from a sign-out moments ago may still be reading the queues. The clear
             // below would delete what it has not sent yet, so it finishes first. Bounded:
@@ -479,6 +482,53 @@ class AppContainer(
 
     /** The latest push at sign-out, which the next sign-in waits for. */
     @Volatile private var signOutPush: Job? = null
+
+    /**
+     * What this phone does when its account is deleted (v0.7.2, row 76): it runs
+     * [localAccount]'s clear, the one a different account signing in runs, so the two always
+     * clear the same things. Declared down here because it needs [background].
+     *
+     * A clear the last run owed and did not finish is finished now, before any screen exists:
+     * the tokens go on this thread, so the app opens signed out, and the clear follows in
+     * [background].
+     */
+    private val deletedAccount = DeletedAccountClear(
+        guard = localAccount,
+        deleteAccount = account::deleteAccount,
+        whileSyncStopped = { block ->
+            // Nothing in flight is worth its answer once the account is gone, and a sync
+            // waiting on a photo would hold the clear until it arrived.
+            assessmentSync.stoppedWhile(whileWaiting = { httpClient.dispatcher.cancelAll() }, block = block)
+        },
+        removeTokens = { tokenProvider.signOut() },
+        scope = background,
+    ).also { it.finishOwed() }
+
+    /**
+     * "Delete my account" for both settings screens: `DELETE /v1/account`, and on success
+     * the note that this phone's copy is owed a clear. False when the server did not confirm,
+     * and then nothing on the phone changes.
+     */
+    suspend fun deleteAccount(): Boolean = deletedAccount.deleteOnServer()
+
+    /**
+     * Clears the phone after the server has deleted its account (row 76): every Room table
+     * and every photo, then [alsoClear], then the tokens, then whose the phone was. Suspends
+     * until all of it is done, on [background]'s threads, so the caller may be on the main
+     * thread. Each app's navigation calls it before it leaves for the first screen; [signOut]
+     * after it finds nothing left to do.
+     *
+     * @param alsoClear what the app keeps outside this container (Fundi Bora's report PDFs).
+     *   Blocking, and run on [background]'s threads.
+     */
+    suspend fun clearAfterAccountDeleted(alsoClear: () -> Unit = {}) = deletedAccount.clearPhone(alsoClear)
+
+    /**
+     * True once, in a process that began by finishing a deleted account's clear: the app is
+     * signed out, and the screens Android restored were that account's. Each app's navigation
+     * asks when it is first drawn, and opens on its first screen instead.
+     */
+    fun takeDeletedAccountAtStart(): Boolean = deletedAccount.takeLeftAtStart()
 
     /**
      * Its own calls time out, unlike [httpClient]'s, which wait minutes for Claude.

@@ -7,7 +7,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -35,6 +38,7 @@ import com.qualityverifier.ui.main.MainTab
 import com.qualityverifier.ui.profile.ProfileScreen
 import com.qualityverifier.ui.reports.ReportsScreen
 import com.qualityverifier.ui.settings.SettingsScreen
+import com.qualityverifier.ui.privacy.PrivacyPolicyLink
 import com.qualityverifier.ui.auth.RegisterScreen
 import com.qualityverifier.ui.auth.SignInScreen
 import com.qualityverifier.ui.parts.Parts
@@ -124,9 +128,9 @@ fun AppNav() {
 
     // Signing out and deleting the account end in the same place, so they share one path:
     // a deleted account whose tokens were left on the handset would look signed in until
-    // the next request was refused. They differ only in the push: a sign-out sends the
+    // the next request was refused. They differ in the push: a sign-out sends the
     // account's unsent work first, in the background; a deleted account sends nothing
-    // (see AppContainer.signOut).
+    // (see AppContainer.signOut). And in what stays: see accountDeleted below.
     val leave = { pushPendingWork: Boolean ->
         container.signOut(pushPendingWork)
         navController.navigate(Routes.WELCOME) {
@@ -138,7 +142,28 @@ fun AppNav() {
         }
     }
     val signOut = { leave(true) }
-    val accountDeleted = { leave(false) }
+    // A deleted account takes the phone's copy with it (v0.7.2, row 76): every assessment,
+    // message and photo goes, then the tokens, and only then the screens. The clear runs in
+    // the container, off this thread and whatever becomes of this screen. Kept as saved
+    // state, not a coroutine started here, so a rotation part-way still ends on Welcome.
+    var deletedAccount by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(deletedAccount) {
+        if (container.takeDeletedAccountAtStart()) {
+            // The last run was killed between the server's answer and the end of that clear.
+            // The container finished it at this start and signed out, but Android restores
+            // the screens it saved, which were the deleted account's. Once, the first time
+            // this is drawn: open on Welcome instead, unless a signed-out screen is already
+            // showing. A saved "deleted" is that same clear, so it is not run a second time.
+            deletedAccount = false
+            val here = navController.currentDestination?.route
+            if (here != Routes.WELCOME && here != Routes.SIGN_IN && here != Routes.REGISTER) leave(false)
+        } else if (deletedAccount) {
+            container.clearAfterAccountDeleted()
+            leave(false)
+            deletedAccount = false
+        }
+    }
+    val accountDeleted = { deletedAccount = true }
 
     // A shop's tablet (row 12). Every end of a customer's assessment brings back an empty
     // start screen with nothing behind it, which also closes the owner's controls. The first
@@ -310,6 +335,8 @@ fun AppNav() {
                 // The server has already deleted the account by the time this runs; the
                 // view model only reports success after DELETE /v1/account succeeds.
                 onAccountDeleted = accountDeleted,
+                // A shop's owner has no gear menu, so the policy is here (row 83).
+                privacyPolicy = { enabled -> PrivacyPolicyLink(rememberKaguaLabels().privacyPolicy, enabled = enabled) },
             )
         }
 

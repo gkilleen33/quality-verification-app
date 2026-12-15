@@ -5,7 +5,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -15,6 +19,7 @@ import androidx.navigation.navArgument
 import com.qualityverifier.domain.ItemType
 import com.qualityverifier.domain.UpdatePrompt
 import com.qualityverifier.data.reports.ReportTarget
+import com.qualityverifier.fundi.reports.ReportFiles
 import com.qualityverifier.fundi.reports.SendReportScreen
 import com.qualityverifier.fundi.reports.SendReportViewModel
 import com.qualityverifier.fundi.ui.assess.AssessScreen
@@ -193,9 +198,9 @@ fun FundiNav() {
 
     // Signing out and deleting the account end in the same place, as in Kagua: a deleted
     // account whose tokens were left on the handset would look signed in until the next
-    // request was refused. They differ only in the push: a sign-out sends the maker's
+    // request was refused. They differ in the push: a sign-out sends the maker's
     // unsent names, roster and worker sets first, in the background; a deleted account
-    // sends nothing (see AppContainer.signOut).
+    // sends nothing (see AppContainer.signOut). And in what stays: see accountDeleted below.
     val leave = { pushPendingWork: Boolean ->
         container.signOut(pushPendingWork)
         navController.navigate(Routes.SIGN_IN) {
@@ -207,7 +212,31 @@ fun FundiNav() {
         }
     }
     val signOut = { leave(true) }
-    val accountDeleted = { leave(false) }
+    // A deleted account takes the phone's copy with it (v0.7.2, row 76): every piece,
+    // message, photo and worker, then the report PDFs, then the tokens, and only then the
+    // screens. The PDFs are named here because :core cannot see ReportFiles; the container
+    // runs all of it, off this thread and whatever becomes of this screen. Kept as saved
+    // state, not a coroutine started here, so a rotation part-way still ends on sign-in.
+    val appContext = LocalContext.current.applicationContext
+    var deletedAccount by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(deletedAccount) {
+        if (container.takeDeletedAccountAtStart()) {
+            // The last run was killed between the server's answer and the end of that clear.
+            // The container finished it at this start and signed out, but Android restores
+            // the screens it saved, which were the deleted maker's. Once, the first time this
+            // is drawn: open on sign-in instead, unless a signed-out screen is already
+            // showing. A saved "deleted" is that same clear, so it is not run a second time.
+            deletedAccount = false
+            val here = navController.currentDestination?.route
+            val signedOut = setOf(Routes.WELCOME, Routes.SIGN_IN, Routes.REGISTER_PHONE, Routes.REGISTER_PASSWORD)
+            if (here !in signedOut) leave(false)
+        } else if (deletedAccount) {
+            container.clearAfterAccountDeleted(alsoClear = { ReportFiles.clear(appContext) })
+            leave(false)
+            deletedAccount = false
+        }
+    }
+    val accountDeleted = { deletedAccount = true }
 
     // Any request the server refuses with 403 terms_required opens the terms screen on top
     // of the screen that made it, where the turn waits for Retry. Single top, so several
@@ -695,6 +724,14 @@ fun FundiNav() {
                 isFinal = entry.arguments?.getBoolean("final") ?: false,
                 pieceMine = !theirs,
                 givenLabel = givenLabel,
+                // Back at the top of the conversation, naming the screen under this one (row 80).
+                // A linked worker's piece has no assessment on this phone until the first
+                // turn is stored, so until then its page is named as it will be after: by
+                // the worker's name for it, or the kind of piece.
+                backLabel = backLabel(
+                    navController, entry,
+                    pieceNameUntilRead = (givenLabel ?: itemType.homeLabel).takeIf { theirs },
+                ),
                 presetStudio = Routes.studioOf(entry.arguments?.getString("studio")),
                 // "Back to the <piece>" on the closing screen (row 56): the piece's page, also
                 // when this final assessment was opened from Send report on top of it.
@@ -748,28 +785,47 @@ private fun piecesViewModel(
 private fun backLabel(
     navController: androidx.navigation.NavHostController,
     entry: androidx.navigation.NavBackStackEntry,
+    /** The name of the piece's page under this screen while the phone holds no assessment of it. */
+    pieceNameUntilRead: String? = null,
 ): String {
     val words = FundiScreenLabels.ENGLISH
     val previous = remember(entry) { navController.previousBackStackEntry }
     val container = fundiContainer()
-    return when (previous?.destination?.route) {
-        Routes.HOME -> words.home
-        Routes.WORKERS -> words.myWorkers
-        Routes.STUDIOS -> words.studiosIWorkFor
-        Routes.ALL_PIECES -> words.allPieces
-        Routes.NEW_PIECE -> words.newPieceTitle
+    val route = previous?.destination?.route
+    // The piece's or the worker's own name, where the screen under this one is theirs.
+    val name: String? = when (route) {
         Routes.PIECE -> {
-            val pieceId = previous.arguments?.getString("pieceId")
+            val pieceId = previous?.arguments?.getString("pieceId")
             val pieces by piecesViewModel(navController, entry).pieces.collectAsState()
-            pieces?.firstOrNull { it.pieceId == pieceId }?.let(::pieceName) ?: words.home
+            pieces?.firstOrNull { it.pieceId == pieceId }?.let(::pieceName) ?: pieceNameUntilRead
         }
         Routes.WORKER_PAGE -> {
-            val workerId = previous.arguments?.getString("workerId")
+            val workerId = previous?.arguments?.getString("workerId")
             val roster by container.workerRepository.observeWorkers().collectAsState(initial = emptyList())
-            roster.firstOrNull { it.id == workerId }?.name ?: words.myWorkers
+            roster.firstOrNull { it.id == workerId }?.name
         }
-        else -> words.home
+        else -> null
     }
+    return backLabelFor(route, words, name)
+}
+
+/**
+ * The words of [backLabel], apart from Compose so they are tested without a device: what Back
+ * says when the screen under the current one is [route], a route's pattern. [name] is the
+ * piece's or the worker's own name, when the screen under is one of theirs and its name is
+ * known.
+ */
+internal fun backLabelFor(route: String?, words: FundiScreenLabels, name: String? = null): String = when (route) {
+    Routes.HOME -> words.home
+    Routes.WORKERS -> words.myWorkers
+    Routes.STUDIOS -> words.studiosIWorkFor
+    Routes.ALL_PIECES -> words.allPieces
+    Routes.NEW_PIECE -> words.newPieceTitle
+    Routes.PIECE -> name ?: words.home
+    Routes.WORKER_PAGE -> name ?: words.myWorkers
+    // A final assessment opened from Send report (row 27) goes back to it (row 80).
+    Routes.SEND_REPORT -> words.sendReport
+    else -> words.home
 }
 
 /**
