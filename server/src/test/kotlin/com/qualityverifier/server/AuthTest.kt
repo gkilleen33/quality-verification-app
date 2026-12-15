@@ -240,6 +240,15 @@ class AuthTest {
         assertEquals(listOf(Audience.FUNDI), store.createdFor)
     }
 
+    @Test
+    fun `row 97 - the store refuses only a code for the app it is told to refuse`() {
+        // The rule PostgresAuthStore.register applies after reading the code, and the fake above.
+        assertTrue(PostgresAuthStore.refusesCode(Audience.BUYER, "buyer"))
+        assertTrue(!PostgresAuthStore.refusesCode(Audience.BUYER, "fundi"))
+        assertTrue(!PostgresAuthStore.refusesCode(null, "buyer"))
+        assertTrue(!PostgresAuthStore.refusesCode(null, "fundi"))
+    }
+
     private suspend fun io.ktor.client.HttpClient.register(code: String, app: AppId?) =
         post("/v1/auth/register") {
             contentType(ContentType.Application.Json)
@@ -1033,11 +1042,13 @@ class AuthTest {
 
         override suspend fun register(registration: Registration): RegisterOutcome {
             registeredPhones += registration.phone
-            // PostgresAuthStore's order: the code read, then refused for its app, then redeemed.
+            // PostgresAuthStore's order: the code read (revoked or not; a redeemed code still
+            // reads), refused for its app by the store's own rule, then redeemed.
             codes[registration.inviteCode]?.let { audience ->
                 return when {
+                    PostgresAuthStore.refusesCode(registration.refuseAudience, audience.id) ->
+                        RegisterOutcome.InviteForOtherApp
                     registration.inviteCode in redeemed -> RegisterOutcome.InviteUnusable
-                    registration.refuseAudience == audience -> RegisterOutcome.InviteForOtherApp
                     else -> {
                         redeemed += registration.inviteCode
                         createdFor += audience

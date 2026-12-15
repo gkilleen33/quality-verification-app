@@ -227,7 +227,7 @@ class PostgresAuthStore(private val dataSource: DataSource) : AuthStore {
 
         // Row 97: a code for an app the caller cannot use, refused here, after the read and
         // before the insert, so nothing is created and the code stays unredeemed.
-        if (registration.refuseAudience != null && registration.refuseAudience.id == audienceId) {
+        if (refusesCode(registration.refuseAudience, audienceId)) {
             return@tx RegisterOutcome.InviteForOtherApp
         }
 
@@ -576,6 +576,14 @@ class PostgresAuthStore(private val dataSource: DataSource) : AuthStore {
          * that read the code before anonymise_user committed would find the unique index
          * free once it did. The lock makes the read wait and re-check revoked_at.
          */
+        /**
+         * Whether [register] refuses a usable code whose app is [codeAudience], the
+         * `invite_codes.audience` it read (row 97). A function of its own so AuthTest holds the
+         * store to the same rule its fake applies; the tests have no database.
+         */
+        internal fun refusesCode(refuse: Audience?, codeAudience: String?): Boolean =
+            refuse != null && refuse.id == codeAudience
+
         const val REDEEMABLE_INVITE =
             "select grants_tester, audience, grants_shop_mode from invite_codes where code = ? and revoked_at is null for share"
 
