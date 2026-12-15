@@ -15,7 +15,8 @@ User=postgres
 # days and drops the fraction. Only pre-deploy-*.dump: the jars and app-versions files saved
 # beside them hold no personal data and stay. postgres owns the folder (tools/deploy.sh) and
 # wrote the dumps, so it needs no other right; the file system is otherwise read-only to it.
-ExecStart=/usr/bin/find /var/backups/kagua -maxdepth 1 -type f -name "pre-deploy-*.dump" -mmin +2880 -print -delete
+# -delete before -print, so the journal names only the dumps actually deleted.
+ExecStart=/usr/bin/find /var/backups/kagua -maxdepth 1 -type f -name "pre-deploy-*.dump" -mmin +2880 -delete -print
 NoNewPrivileges=yes
 ProtectSystem=strict
 # "-": a missing folder fails the find, in the journal, rather than the unit's setup.
