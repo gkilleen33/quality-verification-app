@@ -38,6 +38,7 @@ import kotlinx.html.link
 import kotlinx.html.meta
 import kotlinx.html.nav
 import kotlinx.html.p
+import kotlinx.html.radioInput
 import kotlinx.html.span
 import kotlinx.html.style
 import kotlinx.html.table
@@ -424,7 +425,7 @@ fun HTML.usersPage(
                     th { +"Phone" }; th { +"App" }; th { +"Name" }; th { +"Type" }
                     th { +"Business" }
                     th { +"Assessments" }; th { +"Quality record" }
-                    th { +"Joined" }; th { +"Evaluator" }
+                    th { +"Joined" }; th { +"Evaluator" }; th { +"Delete" }
                 }
             }
             tbody {
@@ -486,12 +487,124 @@ fun HTML.usersPage(
                                 }
                             }
                         }
+                        // Row 73. A link, not a form: opening the confirmation page changes
+                        // nothing, and the page is where the admin says how the request was
+                        // confirmed.
+                        td {
+                            if (user.deleted) {
+                                span("muted") { +"—" }
+                            } else {
+                                a(href = "/admin/users/${user.id}/delete") { +"Delete account" }
+                            }
+                        }
                     }
                 }
             }
         }
         pager("/admin/users", offset, limit, page.hasMore)
     }
+
+/**
+ * What an admin entered on a Delete page (rows 73 and 89), kept so a refused page can be
+ * shown again with it: the word typed, the confirmation method chosen, and what was missing.
+ */
+data class DeletionAnswer(
+    val typed: String = "",
+    val confirmedBy: String? = null,
+    val problems: List<String> = emptyList(),
+)
+
+/**
+ * "How was the request confirmed?" (rows 73 and 89): the value the audit line stores, and
+ * its label. None is chosen in advance, so the admin has to say.
+ */
+val CONFIRMATION_METHODS: List<Pair<String, String>> = listOf(
+    "call" to "Call",
+    "message" to "Message",
+    "internal" to "DIL's own test account",
+)
+
+/**
+ * The confirmation page for deleting an account (row 73).
+ *
+ * A form the server checks rather than a script that asks, because these pages run no
+ * JavaScript. The word to type is the account's own app, and the server compares it with the
+ * account it reads, never with anything on the page.
+ */
+fun HTML.deleteAccountPage(session: AdminSession, account: AccountForDeletion, answer: DeletionAnswer) {
+    val user = account.user
+    val app = appName(user.audience)
+    page("Delete this $app account", session, "users") {
+        if (answer.problems.isNotEmpty()) errorBox((answer.problems + "Nothing was deleted.").joinToString(" "))
+        div("card") {
+            p { +"App: $app · Name: ${user.name ?: "—"} · Number: ${numberLine(user)}" }
+            p {
+                +"Deleting removes the phone number, name, business details, and password, and "
+                +"signs the account out of every phone. It cannot be undone. The assessments "
+                +"and photos stay, under a random ID."
+            }
+            // What anonymise_user clears for a Fundi Bora account beyond the profile (V43).
+            if (user.audience == Audience.FUNDI) {
+                p {
+                    +"Deleting also removes its ExpenseLog records, its workers' names and "
+                    +"numbers, and its studio names."
+                }
+            }
+            if (account.hasLiveShop) {
+                p { +"This account's Kagua shop account is deleted with it, and its tablet is signed out." }
+            }
+            if (user.shopOfUserId != null) {
+                p { +"The Fundi Bora account on this number is not deleted." }
+            }
+            confirmationForm("/admin/users/${user.id}/delete", session, app, answer, "Delete account")
+        }
+    }
+}
+
+/**
+ * The Number line of a Delete page. A Fundi Bora account's Kagua shop (V43, row 53) has no
+ * number of its own, so it shows the Fundi Bora account's, said as such, as the list does.
+ */
+private fun numberLine(user: UserRow): String =
+    if (user.shopOfUserId != null) "${user.shopOfPhone ?: "—"} (the Fundi Bora account's number)"
+    else user.phone ?: "—"
+
+/** The typed word, the confirmation method, the button and Cancel: both Delete pages' form. */
+private fun FlowContent.confirmationForm(
+    action: String,
+    session: AdminSession,
+    word: String,
+    answer: DeletionAnswer,
+    buttonText: String,
+) {
+    postForm(action, session) {
+        p {
+            label {
+                +"Type "
+                strong { +word }
+                +" to confirm:"
+                br()
+                textInput(name = "confirm") {
+                    value = answer.typed
+                    attributes["autocomplete"] = "off"
+                }
+            }
+        }
+        p { +"How was the request confirmed?" }
+        CONFIRMATION_METHODS.forEach { (method, caption) ->
+            label("check") {
+                radioInput(name = "confirmed_by") {
+                    value = method
+                    checked = answer.confirmedBy == method
+                }
+                +" $caption"
+            }
+        }
+        button(type = ButtonType.submit) { +buttonText }
+        +" "
+        a(href = "/admin/users") { +"Cancel" }
+    }
+}
 
 fun HTML.assessmentsPage(
     session: AdminSession,

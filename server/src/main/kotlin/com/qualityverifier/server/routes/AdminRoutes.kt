@@ -1,8 +1,14 @@
 package com.qualityverifier.server.routes
 
 import com.qualityverifier.domain.Audience
+import com.qualityverifier.server.admin.AccountDeleted
+import com.qualityverifier.server.admin.AccountForDeletion
 import com.qualityverifier.server.admin.AdminSession
+import com.qualityverifier.server.admin.CONFIRMATION_METHODS
+import com.qualityverifier.server.admin.DeletionAnswer
+import com.qualityverifier.server.admin.UserRow
 import com.qualityverifier.server.admin.appName
+import com.qualityverifier.server.admin.deleteAccountPage
 import com.qualityverifier.server.admin.audienceNoun
 import com.qualityverifier.server.db.FeedbackStore
 import com.qualityverifier.server.api.ApiKeyStore
@@ -52,6 +58,7 @@ import org.slf4j.LoggerFactory
 import java.security.SecureRandom
 import java.time.Duration
 import java.util.Base64
+import java.util.UUID
 
 private val log = LoggerFactory.getLogger("com.qualityverifier.server.admin")
 
@@ -582,6 +589,59 @@ fun Route.adminRoutes(
             )
         }
 
+        // ------------------------------------------------------- deletion
+
+        /**
+         * The confirmation page for deleting an account (row 73). It changes nothing, so it has
+         * no CSRF check; the POST below has one.
+         */
+        get("/users/{id}/delete") {
+            val session = requireAdmin() ?: return@get
+            val account = accountNamed(session, store) ?: return@get
+            if (account.user.deleted) {
+                return@get respondUsers(session, store, ALREADY_DELETED, status = HttpStatusCode.Conflict)
+            }
+            call.respondHtml { deleteAccountPage(session, account, DeletionAnswer()) }
+        }
+
+        /**
+         * Deletes an account on a person's request (row 73), by the database function the app's
+         * own "Delete my account" runs (AdminStore.deleteAccount).
+         *
+         * The account is read first, for its app (the word to type) and to answer an unknown
+         * id; an account's app never changes. An account deleted in the meantime, from its
+         * phone, is not refused here: anonymise_user answers false, and the audit line says so.
+         */
+        post("/users/{id}/delete") {
+            val (session, form) = requireCsrf(store) ?: return@post
+            val account = accountNamed(session, store) ?: return@post
+            val answer = deletionAnswer(form, appName(account.user.audience))
+            if (answer.problems.isNotEmpty()) {
+                return@post call.respondHtml(HttpStatusCode.BadRequest) {
+                    deleteAccountPage(session, account, answer)
+                }
+            }
+            val user = account.user
+            val deleted = store.deleteAccount(user.id)
+            // No number and no name: the target is the account's random id, and the detail
+            // says only what kind of account went and how the request was confirmed.
+            store.audit(
+                session.adminId, session.email, "delete-account", target = user.id,
+                detail = "app=${auditApp(user.audience)}; shop=${user.shopMode}; " +
+                    "linked_shop_deleted=${deleted.linkedShopDeleted}; " +
+                    "anonymised=${deleted.anonymised}; confirmed_by=${answer.confirmedBy}",
+                ip = call.clientIp(),
+            )
+            log.info(
+                "Account {} deleted from the portal by admin {}: anonymised {}, linked shop deleted {}",
+                user.id, session.email, deleted.anonymised, deleted.linkedShopDeleted,
+            )
+            if (!deleted.anonymised) {
+                return@post respondUsers(session, store, ALREADY_DELETED, status = HttpStatusCode.Conflict)
+            }
+            respondUsers(session, store, deletedMessage(user, deleted))
+        }
+
         // ------------------------------------------------------- API keys
 
         get("/api-keys") {
@@ -793,6 +853,60 @@ private suspend fun RoutingContext.requireCsrf(store: AdminStore): Pair<AdminSes
         return null
     }
     return session to form
+}
+
+/**
+ * A Delete page's form (rows 73 and 89): the word typed and how the request was confirmed.
+ *
+ * Both POST routes call this, so the comparison lives in one place. The word passes with
+ * spaces at either end and in any capitals ("kagua", " fundi bora "); every other character
+ * counts, so "fundibora" and "fundi  bora" fail. The method is one of [CONFIRMATION_METHODS]'
+ * values, and nothing else is stored.
+ */
+private fun deletionAnswer(form: Parameters, word: String): DeletionAnswer {
+    val typed = form["confirm"].orEmpty()
+    val confirmedBy = form["confirmed_by"]?.takeIf { method -> CONFIRMATION_METHODS.any { it.first == method } }
+    val problems = listOfNotNull(
+        "Type $word to confirm.".takeUnless { typed.trim().equals(word, ignoreCase = true) },
+        "Choose how the request was confirmed.".takeIf { confirmedBy == null },
+    )
+    return DeletionAnswer(typed, confirmedBy, problems)
+}
+
+/**
+ * The account a Delete route's `{id}` names (rows 73 and 89), deleted or not, or null having
+ * answered with the Users list. A malformed id is answered as an unknown one.
+ */
+private suspend fun RoutingContext.accountNamed(session: AdminSession, store: AdminStore): AccountForDeletion? {
+    val id = call.parameters["id"].orEmpty()
+    // In canonical form before it reaches SQL: UUID.fromString accepts "1-1-1-1-1", which
+    // PostgreSQL refuses with an error rather than finding nothing.
+    val account = if (isUuid(id)) store.account(UUID.fromString(id).toString()) else null
+    if (account == null) {
+        respondUsers(session, store, "That account could not be found.", status = HttpStatusCode.NotFound)
+    }
+    return account
+}
+
+private const val ALREADY_DELETED = "That account was already deleted. Nothing changed."
+
+/** The app in a deletion's audit line (rows 73 and 89): its name as a key, not the audience id. */
+private fun auditApp(audience: Audience): String = when (audience) {
+    Audience.BUYER -> "kagua"
+    Audience.FUNDI -> "fundi_bora"
+}
+
+/** The Users list's notice after a deletion (row 73). */
+private fun deletedMessage(user: UserRow, deleted: AccountDeleted): String = when {
+    user.shopOfUserId != null ->
+        "Deleted the Kagua shop account. The Fundi Bora account on the same number was not changed."
+    user.audience == Audience.BUYER ->
+        "Deleted the Kagua account. Its assessments stay under a random ID."
+    deleted.linkedShopDeleted ->
+        "Deleted the Fundi Bora account, its ExpenseLog records, and its Kagua shop account. " +
+            "Their assessments stay under a random ID."
+    else ->
+        "Deleted the Fundi Bora account and its ExpenseLog records. Its assessments stay under a random ID."
 }
 
 private fun io.ktor.server.application.ApplicationCall.offset(): Int =
