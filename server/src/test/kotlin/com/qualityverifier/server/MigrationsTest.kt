@@ -548,10 +548,14 @@ class MigrationsTest {
             "select payments_deleted, daily_counts_deleted, sending_withdrawn from delete_tracker_records(?::uuid, ?, ?)",
             com.qualityverifier.server.tracker.PostgresTrackerStore.DELETE_TRACKER_RECORDS,
         )
+        val store = File("src/main/kotlin/com/qualityverifier/server/tracker/TrackerStore.kt").readText()
+            .substringAfter("override suspend fun deleteAll").substringBefore("companion object")
+        assertTrue("deleteAll does not call V47's function", store.contains("prepareStatement(DELETE_TRACKER_RECORDS)"))
         // Every step deleteAll took before, in its order, and the self-test's no-version call.
         listOf(
             "PERFORM pg_advisory_xact_lock(hashtextextended('tracker:' || target::text, 0));",
             "INSERT INTO consents (user_id, kind, action, audience, app_version) SELECT target, 'tracker_send', 'withdrawn', account_audience, deleting_app_version",
+            "ORDER BY c.id DESC LIMIT 1) = 'agreed';",
             "DELETE FROM tracker_transactions WHERE user_id = target;",
             "DELETE FROM tracker_unread_counts WHERE user_id = target;",
             "INSERT INTO tracker_deletions (user_id, transactions_deleted, unread_days_deleted, app_version) VALUES (target, payments, days, deleting_app_version);",

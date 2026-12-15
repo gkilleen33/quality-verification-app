@@ -251,16 +251,24 @@ class PostgresTrackerStore(private val dataSource: DataSource) : TrackerStore {
     }
 
     companion object {
-        /** V47's function, as TrackerStore and tools/reapply-deletions.sh call it. */
+        /** V47's function (row 93), as deleteAll calls it; the restore step calls the same function. */
         const val DELETE_TRACKER_RECORDS =
             "select payments_deleted, daily_counts_deleted, sending_withdrawn from delete_tracker_records(?::uuid, ?, ?)"
+
+        /**
+         * The account's ExpenseLog lock, bound with the account's id. The key is built in SQL
+         * from the id's text form, as V47's function builds it, so every ExpenseLog write, an
+         * acceptance of the terms (ConsentStore.agreeTrackerTerms) and a deletion queue on one
+         * key however the id was written.
+         */
+        const val TRACKER_LOCK = "select pg_advisory_xact_lock(hashtextextended('tracker:' || ?::uuid::text, 0))"
     }
 }
 
 /** Serialises this account's PesaLog writes until the transaction ends (see [TrackerStore]). */
 private fun Connection.lockAccount(userId: String) {
-    prepareStatement("select pg_advisory_xact_lock(hashtextextended(?, 0))").use { statement ->
-        statement.setString(1, "tracker:$userId")
+    prepareStatement(PostgresTrackerStore.TRACKER_LOCK).use { statement ->
+        statement.setString(1, userId)
         statement.executeQuery().close()
     }
 }

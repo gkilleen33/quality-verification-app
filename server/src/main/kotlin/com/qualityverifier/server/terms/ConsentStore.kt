@@ -1,6 +1,7 @@
 package com.qualityverifier.server.terms
 
 import com.qualityverifier.domain.Audience
+import com.qualityverifier.server.tracker.PostgresTrackerStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.sql.Connection
@@ -209,8 +210,8 @@ class PostgresConsentStore(private val dataSource: DataSource) : ConsentStore {
         // TrackerStore's lock, by the same key: a deletion from the portal withdraws sending under
         // it, so that withdrawal and this acceptance cannot interleave (row 89). Not TermsGate's
         // answers, which may be ten seconds old: each condition below reads the table itself.
-        connection.prepareStatement("select pg_advisory_xact_lock(hashtextextended(?, 0))").use { statement ->
-            statement.setString(1, "tracker:$userId")
+        connection.prepareStatement(PostgresTrackerStore.TRACKER_LOCK).use { statement ->
+            statement.setString(1, userId)
             statement.executeQuery().close()
         }
         fun PreparedStatement.bindAgreement(kind: ConsentKind) {

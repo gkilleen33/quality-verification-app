@@ -1333,17 +1333,19 @@ class TrackerRouteTest {
     fun `row 96 - accepting the terms takes the lock a deletion takes`() {
         // The two must queue on one key, or a portal deletion and an acceptance could interleave
         // (rows 89 and 96). Read from the sources: the tests have no database.
-        val lock = "prepareStatement(\"select pg_advisory_xact_lock(hashtextextended(?, 0))\")"
-        val key = "setString(1, \"tracker:\$userId\")"
+        // One statement, the key built in SQL from the id's text form (row 93)...
+        assertEquals(
+            "select pg_advisory_xact_lock(hashtextextended('tracker:' || ?::uuid::text, 0))",
+            com.qualityverifier.server.tracker.PostgresTrackerStore.TRACKER_LOCK,
+        )
+        val lock = "prepareStatement(PostgresTrackerStore.TRACKER_LOCK)"
         listOf(
             "src/main/kotlin/com/qualityverifier/server/terms/ConsentStore.kt",
             "src/main/kotlin/com/qualityverifier/server/tracker/TrackerStore.kt",
         ).forEach { path ->
-            val source = java.io.File(path).readText()
-            assertTrue("$path does not take the lock", source.contains(lock))
-            assertTrue("$path locks another key", source.contains(key))
+            assertTrue("$path does not take the lock", java.io.File(path).readText().contains(lock))
         }
-        // The deletion itself takes it in V47's function (row 93), by the id's text form.
+        // ...as the deletion builds it in V47's function.
         assertTrue(
             java.io.File("db/migrations/V47__delete_tracker_records.sql").readText()
                 .contains("PERFORM pg_advisory_xact_lock(hashtextextended('tracker:' || target::text, 0));"),
