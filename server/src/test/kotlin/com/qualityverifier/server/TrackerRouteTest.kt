@@ -582,6 +582,8 @@ class TrackerRouteTest {
         assertEquals(1, store.transactions.size)
         assertTrue(store.unread.isEmpty())
         assertEquals(listOf(world.fundi.id to TrackerDeletion(2, 1, sendingWithdrawn = false)), store.deletions)
+        // The phone's own deletion records its build; only the portal's has none (row 89, V46).
+        assertEquals(listOf<Int?>(1), store.deletionAppVersions)
         // Sending was already withdrawn with reading, so nothing more is written.
         assertEquals(consentsBefore, world.consents.rows)
     }

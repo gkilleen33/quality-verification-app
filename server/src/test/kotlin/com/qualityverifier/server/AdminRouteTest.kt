@@ -1384,7 +1384,8 @@ class AdminRouteTest {
             assertEquals("for '$typed'", HttpStatusCode.BadRequest, refused.status)
             val body = refused.bodyAsText()
             assertTrue(body, body.contains("Type ExpenseLog to confirm. Nothing was deleted."))
-            assertTrue("the page again", body.contains("ExpenseLog records"))
+            // Only the ExpenseLog page carries this; the Users list has the link's words too.
+            assertTrue("the page again", body.contains("The server holds"))
         }
         assertTrue(expenseLog.records.deletions.isEmpty())
 

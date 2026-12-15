@@ -519,8 +519,14 @@ class MigrationsTest {
                     "OR (app_version IS NULL AND action = 'withdrawn' AND kind = 'tracker_send'));",
             ),
         )
+        // A tripwire, not a ban: a later kind of sending withdrawal (plan v2 section 12) must widen
+        // the CHECK, and then this test changes with it, keeping the IS NOT NULL branch.
         val later = files.filter { versionOf(it) > 46 && sqlOf(it).contains("consents_app_version_positive") }
-        assertTrue("a migration after V46 changes the CHECK: ${later.map { it.name }}", later.isEmpty())
+        assertTrue(
+            "${later.map { it.name }} changes V46's CHECK; if that is intended, update this test, and keep " +
+                "(app_version IS NOT NULL AND app_version > 0) as its first branch",
+            later.isEmpty(),
+        )
     }
 
     @Test
