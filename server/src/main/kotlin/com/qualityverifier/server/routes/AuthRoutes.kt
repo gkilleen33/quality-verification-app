@@ -54,10 +54,13 @@ fun Route.authRoutes(store: AuthStore, accessTokens: AccessTokens, terms: Terms?
             }
 
             // The code still decides which app's account is made (V16). The app only says who
-            // is asking, by the X-App-Id header sign-in reads too, so that ExpenseLog, which can
-            // use only a Fundi Bora account, never makes a Kagua one (row 97). A request with no
-            // header, from a build older than v0.4.0, registers as before.
+            // is asking, by the X-App-Id header sign-in reads too, so that no app makes an
+            // account it cannot use: ExpenseLog a Kagua one (row 97), Kagua a Fundi Bora one,
+            // Fundi Bora a Kagua one (row 99). The header can only refuse a code, never choose
+            // what it makes. A request with no header, from a build older than v0.4.0,
+            // registers as before.
             val app = AppId.fromId(call.request.headers[AppVersionHeaders.APP])
+            val refused = refusedAudience(app)
             val outcome = store.register(
                 Registration(
                     inviteCode = request.inviteCode.trim(),
@@ -69,7 +72,7 @@ fun Route.authRoutes(store: AuthStore, accessTokens: AccessTokens, terms: Terms?
                     latitude = request.latitude,
                     longitude = request.longitude,
                     accuracyMetres = request.accuracyMetres,
-                    refuseAudience = Audience.BUYER.takeIf { app == AppId.TRACKER },
+                    refuseAudience = refused,
                 )
             )
 
@@ -82,12 +85,17 @@ fun Route.authRoutes(store: AuthStore, accessTokens: AccessTokens, terms: Terms?
                     ErrorResponse("invite_unusable", "That invite code cannot be used."),
                 )
 
-                // Row 97: a Kagua code at ExpenseLog's sign-up. The same answer as an unusable
-                // code, which every ExpenseLog build already words as "That invite code can't be
-                // used. Check it, or ask us for a new one."; a new error code would read as
-                // "Something went wrong". Nothing was made, and the code still works in Kagua.
+                // Rows 97 and 99: a code for an app other than the one asking. The same answer
+                // as an unusable code, which all three apps word as "That invite code can't be
+                // used. Check it, or ask us for a new one." (AuthClient.messageFor); a new
+                // error code would read as "Something went wrong". Nothing was made, and the
+                // code still works in the app it is for. The log names the two apps only: no
+                // code, number or name.
                 RegisterOutcome.InviteForOtherApp -> {
-                    log.info("Refused a Kagua invite code at ExpenseLog's sign-up; nothing created")
+                    log.info(
+                        "Refused an invite code of audience {} at the {} app's sign-up; nothing created",
+                        refused?.id, app?.id,
+                    )
                     call.respond(
                         HttpStatusCode.Forbidden,
                         ErrorResponse("invite_unusable", "That invite code cannot be used."),
@@ -331,6 +339,22 @@ fun Route.authRoutes(store: AuthStore, accessTokens: AccessTokens, terms: Terms?
 internal fun signInAudience(appHeader: String?): Audience? = when (AppId.fromId(appHeader)) {
     AppId.KAGUA -> Audience.BUYER
     AppId.FUNDI, AppId.TRACKER -> Audience.FUNDI
+    null -> null
+}
+
+/**
+ * The invite codes an app's sign-up refuses (rows 97 and 99): those for the account the app
+ * does not sign in to. Kagua refuses a Fundi Bora code; Fundi Bora and ExpenseLog refuse a
+ * Kagua code. Each such code made an account the app then could not use, which kept the
+ * person's name and number on the server for nothing. Null, for a request that does not name
+ * its app, refuses nothing, so a phone older than v0.4.0 registers as before.
+ *
+ * Written out per app rather than derived from [signInAudience], so that a third audience, or
+ * a fourth app, has to decide here what its sign-up refuses.
+ */
+internal fun refusedAudience(app: AppId?): Audience? = when (app) {
+    AppId.KAGUA -> Audience.FUNDI
+    AppId.FUNDI, AppId.TRACKER -> Audience.BUYER
     null -> null
 }
 

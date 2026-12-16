@@ -61,10 +61,10 @@ data class Registration(
     val longitude: Double?,
     val accuracyMetres: Double?,
     /**
-     * A code for this app is refused before anything is created or redeemed (row 97). Set by
-     * the route for ExpenseLog's sign-up, which can use only a Fundi Bora account: a Kagua code
-     * typed there made a Kagua account ExpenseLog then refused, holding the person's name and
-     * number. Null, as for every other caller, decides nothing.
+     * A code for this app is refused before anything is created or redeemed (rows 97 and 99).
+     * Set by the route from the app that is signing up (refusedAudience): a code for the other
+     * app made an account the asking app then could not use, holding the person's name and
+     * number. Null, for a request that does not name its app, decides nothing.
      */
     val refuseAudience: Audience? = null,
 )
@@ -74,7 +74,7 @@ sealed interface RegisterOutcome {
     /** Unknown, revoked, or already redeemed — one answer for all three, on purpose. */
     data object InviteUnusable : RegisterOutcome
     /**
-     * A usable code for the app [Registration.refuseAudience] names (row 97). Nothing created,
+     * A usable code for the app [Registration.refuseAudience] names (rows 97 and 99). Nothing created,
      * the code unredeemed, so it still works in the app it is for. Answered to the phone as
      * [InviteUnusable] is.
      */
@@ -225,7 +225,7 @@ class PostgresAuthStore(private val dataSource: DataSource) : AuthStore {
         // gets one, and the business question at sign-up does not turn it on.
         val (grantsTester, audienceId, grantsShopMode) = grants
 
-        // Row 97: a code for an app the caller cannot use, refused here, after the read and
+        // Rows 97 and 99: a code for an app the caller cannot use, refused here, after the read and
         // before the insert, so nothing is created and the code stays unredeemed.
         if (refusesCode(registration.refuseAudience, audienceId)) {
             return@tx RegisterOutcome.InviteForOtherApp
