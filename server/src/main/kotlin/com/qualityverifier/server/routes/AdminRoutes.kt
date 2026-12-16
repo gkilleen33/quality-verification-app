@@ -788,7 +788,7 @@ fun Route.adminRoutes(
             // the change did nothing on the machine that mattered.
             val forgotten = store.revokeTrustedDevices(credentials.id)
             call.clearDeviceCookie()
-            store.audit(session.adminId, session.email, "change-own-password", detail = "forgot \$forgotten remembered browser(s)", ip = call.clientIp())
+            store.audit(session.adminId, session.email, "change-own-password", detail = "forgot $forgotten remembered browser(s)", ip = call.clientIp())
             respondAdmins(session, store, "Password changed. Remembered browsers were forgotten.", null)
         }
 

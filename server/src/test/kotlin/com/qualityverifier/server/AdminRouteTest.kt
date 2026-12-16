@@ -666,6 +666,34 @@ class AdminRouteTest {
     }
 
     @Test
+    fun `row 100 - change-own-password audit line gives the number of browsers forgotten`() = testApplication {
+        // The line once read "forgot $forgotten remembered browser(s)" word for word: the
+        // dollar sign was escaped, so the template never ran.
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signInPassword()
+        app.submitForm("/admin/2fa", parameters { append("code", currentCode()); append("remember", "on") })
+        // A second remembered browser of this admin's, and one of somebody else's that the
+        // change must neither forget nor count.
+        store.trusted["another-browser"] = ADMIN_ID
+        store.trusted["someone-elses-browser"] = OTHER_ADMIN_ID
+        val csrf = app.csrfToken()
+
+        app.submitForm(
+            "/admin/password",
+            parameters {
+                append("csrf", csrf)
+                append("current", PASSWORD)
+                append("next", "a-brand-new-long-password")
+            },
+        )
+
+        val line = store.audits.single { it.action == "change-own-password" }
+        assertEquals("forgot 2 remembered browser(s)", line.detail)
+        assertEquals(setOf("someone-elses-browser"), store.trusted.keys)
+    }
+
+    @Test
     fun `an admin can forget their own remembered browsers`() = testApplication {
         val store = FakeAdminStore()
         val app = withAdmin(store)
