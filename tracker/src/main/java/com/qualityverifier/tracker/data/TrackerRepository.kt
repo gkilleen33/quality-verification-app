@@ -189,10 +189,16 @@ class TrackerRepository(
      * withdraws sending too, so a reading withdrawal still waiting keeps both off.
      *
      * Answers read end any answers owed since the terms (row 98), whatever they turned on.
-     * Answers not read leave them owed, and change nothing.
+     * Answers not read leave them owed, and change nothing. Answers owed when the read began and
+     * no longer owed when it ends are not taken, and null is returned: the person turned a
+     * switch, or signed out, while they were on their way, and that is the newer answer. Without
+     * this, a slow read at an opening could turn reading back on just after the person turned it
+     * off and the server recorded it.
      */
     suspend fun adoptServerAnswers(): QuestionAnswers? {
+        val owed = prefs.answersOwed
         val answers = api.answers() ?: return null
+        if (owed && !prefs.answersOwed) return null
         val pending = prefs.pendingWithdrawals
         if (answers.readAgreed && !prefs.switches.value.reading && TrackerPreference.READ !in pending) {
             prefs.startReading(now())

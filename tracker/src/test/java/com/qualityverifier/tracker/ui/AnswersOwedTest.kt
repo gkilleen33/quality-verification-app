@@ -46,13 +46,19 @@ class AnswersOwedTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    /** The server as the repository sees it, counting each read of the answers. */
+    /**
+     * The server as the repository sees it, counting each read of the answers. [duringRead] runs
+     * after the server answered and before the answer reaches the phone, as a slow read allows.
+     */
     private class CountingApi(val server: FakeApi = FakeApi()) : TrackerApi by server {
         var answerReads = 0
+        var duringRead: suspend () -> Unit = {}
 
         override suspend fun answers(): QuestionAnswers? {
             answerReads++
-            return server.answers()
+            val answers = server.answers()
+            duringRead()
+            return answers
         }
     }
 
@@ -68,11 +74,17 @@ class AnswersOwedTest {
     private suspend fun opening(accessEnabled: Boolean = true, termsRequired: Boolean = false) =
         AtOpening.next(termsRequired, repository) { accessEnabled }
 
-    /** ExpenseLog's terms routes, agreeing to whatever is sent. */
-    private class Terms(private val required: Boolean = true) : TermsApi {
+    /** ExpenseLog's terms routes, agreeing to whatever is sent. [atAgreement] runs as it arrives. */
+    private class Terms(
+        private val required: Boolean = true,
+        private val atAgreement: () -> Unit = {},
+    ) : TermsApi {
         override suspend fun status() = TermsInfo(required, "2026-12-15", emptyList(), transferAgreed = !required)
         override suspend fun text(path: String): ByteArray? = null
-        override suspend fun agree(version: String, language: String, sha256: String) = AgreeOutcome.Agreed
+        override suspend fun agree(version: String, language: String, sha256: String): AgreeOutcome {
+            atAgreement()
+            return AgreeOutcome.Agreed
+        }
         override suspend fun withdraw(): WithdrawOutcome = WithdrawOutcome.Withdrawn
     }
 
@@ -87,12 +99,17 @@ class AnswersOwedTest {
 
     @Test
     fun `row 98 - a failed read after the terms leaves the answers owed`() = runTest(dispatcher) {
-        val model = TermsViewModel(Terms(), bundled = { null }, owesAnswers = repository::oweAnswers)
+        var owedWhenSent = false
+        val terms = Terms(atAgreement = { owedWhenSent = repository.answersOwed })
+        val model = TermsViewModel(terms, bundled = { null }, owesAnswers = repository::oweAnswers)
         model.agree(ready())
         advanceUntilIdle()
         serverRecordsTheTerms()
         assertTrue(model.done.value)
         assertTrue("owed once the server holds the agreement", repository.answersOwed)
+        // Owed before the agreement left the phone, so closing the screen while its answer is on
+        // the way cannot lose it.
+        assertTrue(owedWhenSent)
 
         // The step after the terms: every read fails, as with no signal.
         api.server.online = false
@@ -233,6 +250,45 @@ class AnswersOwedTest {
         assertFalse("reading came back on over a waiting withdrawal", prefs.switches.value.reading)
         assertFalse(prefs.sending)
         assertTrue(TrackerPreference.READ in prefs.pendingWithdrawals)
+    }
+
+    @Test
+    fun `row 98 - a switch turned while owed answers are on their way keeps the person's choice`() = runTest(dispatcher) {
+        // Reading on here; the server holds reading and sending from the terms, owed.
+        repository.agreeToReading(1_765_800_000_000)
+        serverRecordsTheTerms()
+        repository.oweAnswers()
+        // A slow read: Home is showing, and the person turns reading off in Settings before the
+        // answers arrive. The withdrawal reaches the server; the answers on their way predate it.
+        api.duringRead = { repository.stopReading() }
+
+        assertEquals(AtOpening.HOME, opening(accessEnabled = false))
+
+        assertFalse("reading came back on over the person's choice", prefs.switches.value.reading)
+        assertFalse(prefs.sending)
+        assertTrue("the withdrawal was sent", prefs.pendingWithdrawals.isEmpty())
+        assertFalse(repository.answersOwed)
+
+        // A sign-out during the read is the same: nothing is taken for an account that left.
+        repository.oweAnswers()
+        api.duringRead = { repository.signedOut() }
+        assertEquals(AtOpening.HOME, opening(accessEnabled = false))
+        assertFalse(prefs.switches.value.reading)
+    }
+
+    @Test
+    fun `row 98 - owed answers that ask the sending question again open it, on one read`() = runTest(dispatcher) {
+        // Reading on here; the server holds sending under the older wording only (row 86).
+        repository.agreeToReading(1_765_800_000_000)
+        api.server.agreed += TrackerPreference.SEND
+        api.server.sendAskedAgain = true
+        repository.oweAnswers()
+
+        // The question first, as after the terms; it goes on to access itself once answered.
+        assertEquals(AtOpening.SEND_QUESTION_AGAIN, opening(accessEnabled = false))
+        assertFalse(prefs.sending)
+        assertFalse(repository.answersOwed)
+        assertEquals(1, api.answerReads)
     }
 
     @Test

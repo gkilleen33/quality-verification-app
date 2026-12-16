@@ -122,7 +122,11 @@ fun TrackerNav() {
             AtOpening.TERMS -> navController.navigate(Routes.TERMS) { popUpTo(0) { inclusive = true } }
             AtOpening.SEND_QUESTION_AGAIN ->
                 navController.navigate(Routes.consent(Question.SEND, again = true)) { popUpTo(0) { inclusive = true } }
-            AtOpening.ACCESS -> navController.navigate(Routes.access()) { popUpTo(0) { inclusive = true } }
+            // Only from Home: the person may have signed out, or opened another screen, while the
+            // answers were read, and access is not worth taking them away from it.
+            AtOpening.ACCESS -> if (navController.currentDestination?.route == Routes.HOME) {
+                navController.navigate(Routes.access()) { popUpTo(0) { inclusive = true } }
+            }
             AtOpening.HOME -> Unit
         }
         openingChecked = true

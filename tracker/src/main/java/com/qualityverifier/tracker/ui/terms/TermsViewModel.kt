@@ -52,8 +52,14 @@ class TermsViewModel(
      */
     private val beforeAgreeing: suspend () -> Unit = {},
     /**
-     * Records that the server's answers are owed (row 98), once the server holds the agreement,
-     * made here or before. The step after the terms takes them; if it cannot, an opening does.
+     * Records that the server's answers are owed (row 98): just before the agreement is sent, or
+     * when the server says the terms are already agreed. The step after the terms takes them; if
+     * it cannot, an opening does.
+     *
+     * Before the agreement is sent rather than after its answer, so a screen closed while the
+     * answer is on its way, which cancels this model's work, cannot lose it once the server has
+     * recorded the agreement. Owing answers for an agreement that then fails does no harm: an
+     * opening takes nothing while the terms are still to agree, since the terms come first.
      */
     private val owesAnswers: () -> Unit = {},
 ) : ViewModel() {
@@ -148,10 +154,10 @@ class TermsViewModel(
             var agreed = false
             try {
                 beforeAgreeing()
+                owesAnswers()
                 when (api.agree(ready.version, ready.language, ready.sha256)) {
                     AgreeOutcome.Agreed -> {
                         agreed = true
-                        owesAnswers()
                         _done.value = true
                     }
                     AgreeOutcome.TextChanged -> {
