@@ -19,6 +19,7 @@ import kotlinx.html.option
 import kotlinx.html.select
 import com.qualityverifier.server.api.ApiKeyRow
 import com.qualityverifier.server.db.TesterFeedback
+import io.ktor.http.encodeURLParameter
 import kotlinx.html.dl
 import kotlinx.html.dt
 import kotlinx.html.dd
@@ -879,6 +880,10 @@ private fun FlowContent.appTag(audience: Audience) {
  * Links rather than a form, like the evaluators filter beside it: the state is one value
  * in the URL, so it stays bookmarkable and survives paging. [keep] carries whatever other
  * filter the page already has, so choosing an app does not silently clear it.
+ *
+ * [keep] is encoded because on the Users page it is the search box, as typed (row 101).
+ * Written raw, a search for "Tables & Chairs" came back as "Tables " once an app was
+ * chosen, "#12" as nothing, and a "+" as a space.
  */
 private fun FlowContent.audienceFilter(
     path: String,
@@ -887,7 +892,7 @@ private fun FlowContent.audienceFilter(
 ) {
     fun href(audience: Audience?): String {
         val query = listOfNotNull(
-            keep?.let { "${it.first}=${it.second}" },
+            keep?.let { "${it.first.encodeURLParameter()}=${it.second.encodeURLParameter()}" },
             audience?.let { "app=${it.id}" },
         )
         return path + if (query.isEmpty()) "" else "?" + query.joinToString("&")

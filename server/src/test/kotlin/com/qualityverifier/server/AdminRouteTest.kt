@@ -351,6 +351,37 @@ class AdminRouteTest {
         assertTrue(body, body.contains("/admin/assessments?testers=1&amp;app=fundi"))
     }
 
+    // The search went into the app links as typed, so "&" ended the search, "#" started a
+    // fragment the server never sees, and "+" came back as a space.
+    @Test
+    fun `row 101 - app links encode a search containing an ampersand, a hash, and a plus`() = testApplication {
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+        val typed = "Tables & Chairs #12 +1"
+
+        val body = app.get("/admin/users?q=Tables%20%26%20Chairs%20%2312%20%2B1").bodyAsText()
+        assertEquals(typed, store.sawSearch)
+
+        // kotlinx.html writes the attribute's & as &amp;, which a browser reads back as &.
+        val fundi = Regex("""href="([^"]*app=fundi)"""").find(body)?.groupValues?.get(1)
+            ?.replace("&amp;", "&")
+            ?: error("no Fundi Bora link on the page")
+        assertEquals("/admin/users?q=Tables%20%26%20Chairs%20%2312%20%2B1&app=fundi", fundi)
+
+        app.get(fundi)
+        assertEquals("following the link searches for the same text", typed, store.sawSearch)
+        assertEquals(Audience.FUNDI, store.sawUsersAudience)
+
+        // And back to both apps, from the narrowed page.
+        val narrowed = app.get(fundi).bodyAsText()
+        val both = Regex("""href="(/admin/users\?q=[^"]*)">Both<""").find(narrowed)?.groupValues?.get(1)
+            ?: error("no Both link on the narrowed page")
+        app.get(both.replace("&amp;", "&"))
+        assertEquals(typed, store.sawSearch)
+        assertNull(store.sawUsersAudience)
+    }
+
     // anonymise_user nulls the phone of a closed account and keeps the row, but UserRow
     // declared it non-null — so the constructor would have thrown the first time anybody
     // closed an account, taking the *whole* page down rather than that one row.
