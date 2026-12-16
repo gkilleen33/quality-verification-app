@@ -128,6 +128,19 @@ class TrackerPreference internal constructor(private val prefs: SharedPreference
         prefs.edit().putString(KEY_SEND_ASKED_AGAIN, version).apply()
     }
 
+    /**
+     * Whether the server's answers are still to be taken (row 98). Set once the server holds the
+     * agreement to ExpenseLog's terms, which records reading and sending (row 96); cleared when
+     * the phone takes them, at sign-out, and when the person turns reading or sending on or off,
+     * since their own choice is newer than anything the server holds. Kept here, beside the
+     * answers it is about, not in the token store.
+     */
+    var answersOwed: Boolean
+        get() = prefs.getBoolean(KEY_ANSWERS_OWED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_ANSWERS_OWED, value).apply()
+        }
+
     fun listenerConnected(at: Long) {
         prefs.edit().putLong(KEY_CONNECTED_AT, at).apply()
         _listener.value = readListener()
@@ -157,6 +170,7 @@ class TrackerPreference internal constructor(private val prefs: SharedPreference
             .remove(KEY_LAST_MESSAGE_AT)
             .remove(KEY_TERMS_AGREED)
             .remove(KEY_SEND_ASKED_AGAIN)
+            .remove(KEY_ANSWERS_OWED)
             .commit()
         publish()
         _listener.value = readListener()
@@ -190,5 +204,6 @@ class TrackerPreference internal constructor(private val prefs: SharedPreference
         private const val KEY_LAST_MESSAGE_AT = "last_message_at"
         private const val KEY_TERMS_AGREED = "terms_agreed"
         private const val KEY_SEND_ASKED_AGAIN = "send_asked_again_for"
+        private const val KEY_ANSWERS_OWED = "answers_owed"
     }
 }

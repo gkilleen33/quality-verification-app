@@ -51,6 +51,11 @@ class TermsViewModel(
      * is a withdrawal, so the server must hear of a switch turned off here first.
      */
     private val beforeAgreeing: suspend () -> Unit = {},
+    /**
+     * Records that the server's answers are owed (row 98), once the server holds the agreement,
+     * made here or before. The step after the terms takes them; if it cannot, an opening does.
+     */
+    private val owesAnswers: () -> Unit = {},
 ) : ViewModel() {
 
     private val _load = MutableStateFlow<TermsLoad>(TermsLoad.Loading)
@@ -88,6 +93,7 @@ class TermsViewModel(
             }
             info = status
             if (!status.required) {
+                owesAnswers()
                 _done.value = true
                 return@launch
             }
@@ -145,6 +151,7 @@ class TermsViewModel(
                 when (api.agree(ready.version, ready.language, ready.sha256)) {
                     AgreeOutcome.Agreed -> {
                         agreed = true
+                        owesAnswers()
                         _done.value = true
                     }
                     AgreeOutcome.TextChanged -> {
@@ -172,6 +179,7 @@ class TermsViewModel(
                     api = container.terms,
                     bundled = { path -> runCatching { assets.open(path).use { it.readBytes() } }.getOrNull() },
                     beforeAgreeing = { container.repository.sendWithdrawals() },
+                    owesAnswers = container.repository::oweAnswers,
                 )
             }
         }

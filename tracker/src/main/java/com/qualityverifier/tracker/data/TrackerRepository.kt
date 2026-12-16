@@ -136,12 +136,18 @@ class TrackerRepository(
 
     // ---- the two questions
 
+    // Each of the four below is the person turning a switch, which also ends any answers owed
+    // since the terms (row 98): their own choice is newer than anything the server holds.
+
     /** Agrees to reading, and reads from [at], the moment the person said yes. */
     suspend fun agreeToReading(at: Long): ConsentOutcome {
         // A withdrawal made offline goes first, so the server's newest row is this agreement.
         flushWithdrawals()
         val outcome = api.agree(TrackerPreference.READ)
-        if (outcome == ConsentOutcome.Agreed) prefs.startReading(at)
+        if (outcome == ConsentOutcome.Agreed) {
+            prefs.startReading(at)
+            prefs.answersOwed = false
+        }
         return outcome
     }
 
@@ -150,19 +156,24 @@ class TrackerRepository(
         if (!prefs.switches.value.reading) return ConsentOutcome.Failed
         flushWithdrawals()
         val outcome = api.agree(TrackerPreference.SEND)
-        if (outcome == ConsentOutcome.Agreed) prefs.startSending()
+        if (outcome == ConsentOutcome.Agreed) {
+            prefs.startSending()
+            prefs.answersOwed = false
+        }
         return outcome
     }
 
     /** Stops reading and sending on this phone at once; the server hears when it can. */
     suspend fun stopReading() {
         prefs.stopReading()
+        prefs.answersOwed = false
         flushWithdrawals()
     }
 
     /** Stops sending on this phone at once; the server hears when it can. */
     suspend fun stopSending() {
         prefs.stopSending()
+        prefs.answersOwed = false
         flushWithdrawals()
     }
 
@@ -176,6 +187,9 @@ class TrackerRepository(
      * (row 96): the withdrawal still waiting to be sent is the newer answer, and turning the
      * switch on would also forget it (startReading and startSending clear it). Stopping reading
      * withdraws sending too, so a reading withdrawal still waiting keeps both off.
+     *
+     * Answers read end any answers owed since the terms (row 98), whatever they turned on.
+     * Answers not read leave them owed, and change nothing.
      */
     suspend fun adoptServerAnswers(): QuestionAnswers? {
         val answers = api.answers() ?: return null
@@ -188,7 +202,29 @@ class TrackerRepository(
         ) {
             prefs.startSending()
         }
+        prefs.answersOwed = false
         return answers
+    }
+
+    /**
+     * Whether the server's answers are still to be taken (row 98). Accepting ExpenseLog's terms
+     * records reading and sending on the server (row 96), and the step after the terms takes
+     * them; when it cannot, for example with no signal, each opening that starts on Home takes
+     * them instead (AtOpening).
+     */
+    val answersOwed: Boolean get() = prefs.answersOwed
+
+    /** The server holds the person's agreement to ExpenseLog's terms, so its answers are owed. */
+    fun oweAnswers() {
+        prefs.answersOwed = true
+    }
+
+    /**
+     * Signing out ends answers owed. Whoever signs in next passes the terms screen again, which
+     * owes them again (TermsViewModel).
+     */
+    fun signedOut() {
+        prefs.answersOwed = false
     }
 
     /**

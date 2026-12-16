@@ -216,11 +216,19 @@ class SendingAskedAgainTest {
         assertTrue(read < again && again < access && access < home)
 
         // Opening straight to Home: the terms first, then the question, as the terms screen replaces Home.
+        // From row 98 the order is AtOpening.next's, which the opening asks with the terms' answer.
         val opening = nav.substringAfter("LaunchedEffect(Unit) {").substringBefore("fun afterTerms()")
-        val terms = opening.indexOf("container.terms.status()?.required == true")
-        val asked = opening.indexOf("container.repository.asksSendingAgain() }.getOrDefault(false)")
-        assertTrue(terms >= 0 && asked > terms)
-        assertTrue(opening.contains("Routes.consent(Question.SEND, again = true)"))
+        assertTrue(opening.contains("termsRequired = container.terms.status()?.required == true"))
+        assertTrue(
+            Regex("""AtOpening\.SEND_QUESTION_AGAIN ->\s*navController\.navigate\(Routes\.consent\(Question\.SEND, again = true\)\)""")
+                .containsMatchIn(opening),
+        )
+        val atOpening = File("src/main/java/com/qualityverifier/tracker/ui/AtOpening.kt").readText()
+            .substringAfter("fun next(")
+        val terms = atOpening.indexOf("if (termsRequired) return TERMS")
+        val asked = atOpening.indexOf("readOrNull { repository.asksSendingAgain() } ?: false")
+        val question = atOpening.indexOf("asksAgain -> SEND_QUESTION_AGAIN")
+        assertTrue(terms >= 0 && asked > terms && question > asked)
 
         // Once per opening: a turn of the phone restores the screen rather than opening a fresh one.
         assertTrue(opening.contains("if (start != Routes.HOME || openingChecked) return@LaunchedEffect"))

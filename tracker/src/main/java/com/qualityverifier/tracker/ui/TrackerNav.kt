@@ -104,18 +104,26 @@ fun TrackerNav() {
     }
 
     // Opening on home with a stored "agreed": ask again, and open the terms screen if PesaLog's
-    // terms changed since. Otherwise the sending question, if it is to be asked again (row 86).
-    // Offline, neither: the next opening that reaches the server asks. Once per opening, not
-    // again when the phone turns: the screen it opened is restored, and a fresh copy would drop
-    // a yes still on its way to the server.
+    // terms changed since. Otherwise, while the server's answers are owed since the terms, take
+    // them (row 98); then the sending question, if it is to be asked again (row 86); then
+    // notification access, if answers just taken turned reading on and access is off (AtOpening).
+    // Offline, none of these: the next opening that reaches the server does them. Once per
+    // opening, not again when the phone turns: the screen it opened is restored, and a fresh copy
+    // would drop a yes still on its way to the server.
     var openingChecked by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (start != Routes.HOME || openingChecked) return@LaunchedEffect
-        when {
-            container.terms.status()?.required == true ->
-                navController.navigate(Routes.TERMS) { popUpTo(0) { inclusive = true } }
-            runCatching { container.repository.asksSendingAgain() }.getOrDefault(false) ->
+        val next = AtOpening.next(
+            termsRequired = container.terms.status()?.required == true,
+            repository = container.repository,
+            accessEnabled = { ListenerAccess.isEnabled(context) },
+        )
+        when (next) {
+            AtOpening.TERMS -> navController.navigate(Routes.TERMS) { popUpTo(0) { inclusive = true } }
+            AtOpening.SEND_QUESTION_AGAIN ->
                 navController.navigate(Routes.consent(Question.SEND, again = true)) { popUpTo(0) { inclusive = true } }
+            AtOpening.ACCESS -> navController.navigate(Routes.access()) { popUpTo(0) { inclusive = true } }
+            AtOpening.HOME -> Unit
         }
         openingChecked = true
     }
@@ -126,7 +134,8 @@ fun TrackerNav() {
      * nothing is read here before the terms are agreed here). Then access if it is off, else
      * home (AfterTerms). The reading question shows only when the server says reading is not
      * agreed. Answers that cannot be read are asked for again, and never make the reading
-     * question show by themselves.
+     * question show by themselves. Still unread after the last try, they stay owed, and the
+     * next opening takes them (row 98).
      */
     fun afterTerms() {
         scope.launch {
