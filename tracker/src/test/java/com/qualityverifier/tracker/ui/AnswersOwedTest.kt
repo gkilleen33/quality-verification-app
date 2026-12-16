@@ -213,6 +213,11 @@ class AnswersOwedTest {
         repository.stopReading()
         assertFalse("turning reading off", repository.answersOwed)
 
+        // Deleting the records from the server withdraws sending, the person's own choice too.
+        repository.oweAnswers()
+        repository.deleteFromServer()
+        assertFalse("deleting the records from the server", repository.answersOwed)
+
         // A yes that does not reach the server turns nothing on, and the answers stay owed.
         repository.oweAnswers()
         api.server.online = false
@@ -274,6 +279,18 @@ class AnswersOwedTest {
         api.duringRead = { repository.signedOut() }
         assertEquals(AtOpening.HOME, opening(accessEnabled = false))
         assertFalse(prefs.switches.value.reading)
+
+        // And a different account that signs in and accepts the terms while the read hangs owes
+        // answers afresh: the first account's answers are not applied to it.
+        repository.oweAnswers()
+        api.duringRead = {
+            repository.signedOut()
+            prefs.forget()
+            repository.oweAnswers()
+        }
+        assertEquals(AtOpening.HOME, opening(accessEnabled = false))
+        assertFalse("one account's answers applied to the next", prefs.switches.value.reading)
+        assertTrue("the new account's answers are still owed", repository.answersOwed)
     }
 
     @Test

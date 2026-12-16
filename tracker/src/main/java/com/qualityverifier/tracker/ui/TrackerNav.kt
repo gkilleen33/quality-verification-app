@@ -106,7 +106,7 @@ fun TrackerNav() {
     // Opening on home with a stored "agreed": ask again, and open the terms screen if PesaLog's
     // terms changed since. Otherwise, while the server's answers are owed since the terms, take
     // them (row 98); then the sending question, if it is to be asked again (row 86); then
-    // notification access, if answers just taken turned reading on and access is off (AtOpening).
+    // notification access, if answers just taken leave reading on and access off (AtOpening).
     // Offline, none of these: the next opening that reaches the server does them. Once per
     // opening, not again when the phone turns: the screen it opened is restored, and a fresh copy
     // would drop a yes still on its way to the server.

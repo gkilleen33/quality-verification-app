@@ -189,16 +189,17 @@ class TrackerRepository(
      * withdraws sending too, so a reading withdrawal still waiting keeps both off.
      *
      * Answers read end any answers owed since the terms (row 98), whatever they turned on.
-     * Answers not read leave them owed, and change nothing. Answers owed when the read began and
-     * no longer owed when it ends are not taken, and null is returned: the person turned a
-     * switch, or signed out, while they were on their way, and that is the newer answer. Without
-     * this, a slow read at an opening could turn reading back on just after the person turned it
-     * off and the server recorded it.
+     * Answers not read leave them owed, and change nothing. Answers owed when the read began, and
+     * no longer owed, or owed afresh, when it ends are not taken, and null is returned: while they
+     * were on their way the person turned a switch, deleted their records, or signed out (and
+     * perhaps another account signed in), and that is newer. Without this, a slow read at an
+     * opening could turn reading back on just after the person turned it off and the server
+     * recorded it, or apply one account's answers to the next.
      */
     suspend fun adoptServerAnswers(): QuestionAnswers? {
-        val owed = prefs.answersOwed
+        val turn = prefs.answersOwedTurn.takeIf { prefs.answersOwed }
         val answers = api.answers() ?: return null
-        if (owed && !prefs.answersOwed) return null
+        if (turn != null && (!prefs.answersOwed || prefs.answersOwedTurn != turn)) return null
         val pending = prefs.pendingWithdrawals
         if (answers.readAgreed && !prefs.switches.value.reading && TrackerPreference.READ !in pending) {
             prefs.startReading(now())
@@ -335,11 +336,15 @@ class TrackerRepository(
      * Deletes every record PesaLog sent from this account on the server (terms section 8).
      * The server withdraws sending in the same step, so sending stops here too, with nothing
      * more to tell it. The rows on this phone stay, marked as sent, so turning sending on
-     * again later does not send them back.
+     * again later does not send them back. It turns sending off as the person's own choice, so
+     * it also ends any answers owed since the terms (row 98).
      */
     suspend fun deleteFromServer(): DeleteOutcome = pushing.withLock {
         val outcome = api.deleteRecords()
-        if (outcome is DeleteOutcome.Deleted) prefs.stopSending(record = false)
+        if (outcome is DeleteOutcome.Deleted) {
+            prefs.stopSending(record = false)
+            prefs.answersOwed = false
+        }
         outcome
     }
 

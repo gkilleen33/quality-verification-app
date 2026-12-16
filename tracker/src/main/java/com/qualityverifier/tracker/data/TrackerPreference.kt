@@ -131,15 +131,27 @@ class TrackerPreference internal constructor(private val prefs: SharedPreference
     /**
      * Whether the server's answers are still to be taken (row 98). Set once the server holds the
      * agreement to ExpenseLog's terms, which records reading and sending (row 96); cleared when
-     * the phone takes them, at sign-out, and when the person turns reading or sending on or off,
-     * since their own choice is newer than anything the server holds. Kept here, beside the
+     * the phone takes them, at sign-out, and when the person turns reading or sending on or off
+     * or deletes their records from the server, since their own choice is newer than anything
+     * the server holds. Kept here, beside the
      * answers it is about, not in the token store.
      */
     var answersOwed: Boolean
         get() = prefs.getBoolean(KEY_ANSWERS_OWED, false)
         set(value) {
-            prefs.edit().putBoolean(KEY_ANSWERS_OWED, value).apply()
+            val edit = prefs.edit().putBoolean(KEY_ANSWERS_OWED, value)
+            if (value) edit.putInt(KEY_ANSWERS_OWED_TURN, answersOwedTurn + 1)
+            edit.apply()
         }
+
+    /**
+     * Changes each time the answers become owed, so a read that began before can tell that it is
+     * stale: a sign-out, a different account's sign-in and its terms can all happen while one read
+     * hangs, and leave the flag set again. Never reset, not even by [forget], or a new account's
+     * first turn could match a stale read's.
+     */
+    val answersOwedTurn: Int
+        get() = prefs.getInt(KEY_ANSWERS_OWED_TURN, 0)
 
     fun listenerConnected(at: Long) {
         prefs.edit().putLong(KEY_CONNECTED_AT, at).apply()
@@ -205,5 +217,6 @@ class TrackerPreference internal constructor(private val prefs: SharedPreference
         private const val KEY_TERMS_AGREED = "terms_agreed"
         private const val KEY_SEND_ASKED_AGAIN = "send_asked_again_for"
         private const val KEY_ANSWERS_OWED = "answers_owed"
+        private const val KEY_ANSWERS_OWED_TURN = "answers_owed_turn"
     }
 }
