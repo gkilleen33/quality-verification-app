@@ -49,6 +49,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import com.qualityverifier.ui.theme.Palette
+import com.qualityverifier.ui.theme.Shape
+import com.qualityverifier.ui.theme.Space
 
 /**
  * The screen parts both apps compose their v0.7.1 screens from (rows 45, 46, 56 and 57),
@@ -61,44 +74,41 @@ import androidx.compose.ui.unit.sp
  * own backgrounds from these, so a phone in dark mode sees the same warm page.
  */
 object Parts {
-    val Page = Color(0xFFF6EFE6)
-    val Ink = Color(0xFF1C1611)
-    val Brand = Color(0xFF6B4A2F)
-    val Muted = Color(0xFF4E4237)
-    val Border = Color(0xFFE4D7C7)
-    val ButtonBorder = Color(0xFFB9A994)
+    val Page get() = Palette.Background
+    val Ink get() = Palette.Text
+    /** The accent: the main button and a selected control only, never text or arrows. */
+    val Brand get() = Palette.Accent
+    val Muted get() = Palette.Muted
+    val Border get() = Palette.Border
+    val ButtonBorder get() = Palette.ControlBorder
 
-    /** P16: a section title is a tinted strip inside its card. */
-    val StripBackground = Color(0xFFF1E6D8)
-    val StripText = Color(0xFF4E3420)
+    val OffBackground get() = Palette.Disabled
+    val OffText get() = Palette.OnDisabled
+    val Danger get() = Palette.Danger
+    val RadioOff get() = Palette.ControlBorder
 
-    val OffBackground = Color(0xFFE4D7C7)
-    val OffText = Color(0xFF6E6258)
-    val Danger = Color(0xFFB3261E)
-    val RadioOff = Color(0xFF847666)
-
-    /** The callout's amber, which also marks a prompt (P19). */
-    val Amber = Color(0xFFFBEBCF)
-    val AmberBorder = Color(0xFFE8C98F)
-    val AmberText = Color(0xFF7A4A00)
-    val AmberStrong = Color(0xFF3D2600)
+    /** The prompt's amber (P19), only inside a status box with its icon. */
+    val Amber get() = Palette.PromptContainer
+    val AmberBorder get() = Palette.PromptBorder
+    val AmberText get() = Palette.OnPromptContainer
+    val AmberStrong get() = Palette.OnPromptContainer
 }
 
 /** A small rounded label: a row's chip ("Edit", "Linked", "New"), a severity, a menu's On/Off. */
 data class Chip(val label: String, val container: Color, val content: Color, val icon: ImageVector? = null) {
     companion object {
         /** "Edit", "New" before it is styled, and any neutral tag (the mockups' default tag). */
-        fun neutral(label: String) = Chip(label, Color(0xFFE9D8C6), Color(0xFF2A1A0C))
-        fun linked(label: String) = Chip(label, Color(0xFFD6E8CE), Color(0xFF1F3D14))
-        fun notLinked(label: String) = Chip(label, Color(0xFFECE8E3), Color(0xFF4E4237))
-        fun new(label: String) = Chip(label, Color(0xFFD6E8CE), Color(0xFF1F3D14))
+        fun neutral(label: String) = Chip(label, Palette.Tag, Palette.OnTag)
+        fun linked(label: String) = Chip(label, Palette.SuccessContainer, Palette.OnSuccessContainer, Icons.Filled.Check)
+        fun notLinked(label: String) = Chip(label, Palette.Tag, Palette.OnTag)
+        fun new(label: String) = Chip(label, Palette.SuccessContainer, Palette.OnSuccessContainer)
 
         /**
          * A setting's state in the Settings menu: green "On", grey "Off". The words come from
          * the caller, so Kagua can pass its Kiswahili.
          */
         fun state(on: Boolean, onLabel: String, offLabel: String) =
-            if (on) Chip(onLabel, Color(0xFFD6E8CE), Color(0xFF1F3D14)) else Chip(offLabel, Color(0xFFECE8E3), Color(0xFF4E4237))
+            if (on) Chip(onLabel, Palette.SuccessContainer, Palette.OnSuccessContainer, Icons.Filled.Check) else Chip(offLabel, Palette.Tag, Palette.OnTag)
     }
 }
 
@@ -108,9 +118,9 @@ fun ChipView(chip: Chip, modifier: Modifier = Modifier, fontSize: Int = 14, bold
         modifier
             .clip(RoundedCornerShape(999.dp))
             .background(chip.container)
-            .padding(horizontal = 10.dp, vertical = 3.dp),
+            .padding(horizontal = Space.S + Space.XS / 2, vertical = Space.XS),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.XS),
     ) {
         chip.icon?.let { Icon(it, contentDescription = null, tint = chip.content, modifier = Modifier.size(13.dp)) }
         Text(
@@ -124,7 +134,7 @@ fun ChipView(chip: Chip, modifier: Modifier = Modifier, fontSize: Int = 14, bold
 }
 
 /**
- * P16: a white card with a 1 dp border and 16 dp corners, its title a tinted strip inside it,
+ * P16: a white card with a 1 dp border and the one corner size, its title a quiet label at its top,
  * then an optional line of text, then [rows], which sit one under another. Give every row but
  * the first `divider = true`, or use [rowsOf].
  */
@@ -139,9 +149,9 @@ fun RowCard(
     Column(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.White)
-            .border(BorderStroke(1.dp, Parts.Border), RoundedCornerShape(16.dp)),
+            .clip(RoundedCornerShape(Shape.Corner))
+            .background(Palette.Surface)
+            .border(BorderStroke(1.dp, Parts.Border), RoundedCornerShape(Shape.Corner)),
     ) {
         if (heading != null) CardHeading(heading)
         if (hint != null) {
@@ -149,37 +159,37 @@ fun RowCard(
                 hint,
                 style = lineStyle.copy(fontStyle = if (hintItalic) FontStyle.Italic else FontStyle.Normal),
                 color = Parts.Muted,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = Space.L, vertical = Space.M),
             )
         }
         rows()
     }
 }
 
-/** The tinted strip at the top of a card (P16), read by TalkBack as a heading. */
+/**
+ * A card's title (P16), read by TalkBack as a heading. A quiet label rather than a tinted strip:
+ * the rows are the content, so the title steps back (emphasize by de-emphasizing).
+ */
 @Composable
 fun CardHeading(text: String) {
-    Column {
-        Text(
-            text,
-            color = Parts.StripText,
-            fontSize = 17.sp,
-            lineHeight = 23.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Parts.StripBackground)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-                .semantics { heading() },
-        )
-        Box(Modifier.fillMaxWidth().heightIn(min = 1.dp, max = 1.dp).background(Parts.Border))
-    }
+    Text(
+        text,
+        color = Parts.Muted,
+        fontSize = 15.sp,
+        lineHeight = 20.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.2.sp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = Space.L, end = Space.L, top = Space.L, bottom = Space.XS)
+            .semantics { heading() },
+    )
 }
 
 /** The inset line between two rows of a card. */
 @Composable
 fun RowDivider() {
-    Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().heightIn(min = 1.dp, max = 1.dp).background(Parts.Border))
+    Box(Modifier.padding(horizontal = Space.L).fillMaxWidth().heightIn(min = 1.dp, max = 1.dp).background(Parts.Border))
 }
 
 /** P22: supporting text at a line height of about 1.5. */
@@ -196,6 +206,7 @@ val lineStyle = TextStyle(fontSize = 15.sp, lineHeight = 23.sp)
  * @param chevron whether the row opens a page. Defaults to true when it can be tapped and is
  *   not a radio.
  * @param extra anything more under the line, such as a buyer's meaning beside its tag icon.
+ * @param top anything above the title that is not a plain chip, such as a severity's icon and word.
  */
 @Composable
 fun CardRow(
@@ -212,25 +223,31 @@ fun CardRow(
     titleColor: Color = Parts.Ink,
     enabled: Boolean = true,
     extra: (@Composable () -> Unit)? = null,
+    top: (@Composable () -> Unit)? = null,
+    onClickLabel: String? = null,
+    /** Drawn before the text, such as the photo of an improvement (UI revamp, December 2026). */
+    leading: (@Composable () -> Unit)? = null,
 ) {
     Column(modifier) {
         if (divider) RowDivider()
         val touch = when {
             onClick == null -> Modifier
             radio != null -> Modifier.selectable(selected = radio, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            else -> Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            else -> Modifier.clickable(enabled = enabled, role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
         }
         Row(
             touch
                 .fillMaxWidth()
                 .heightIn(min = 60.dp)
-                .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+                .padding(start = Space.L, end = Space.M, top = Space.M, bottom = Space.M),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(Space.M),
         ) {
             if (radio != null) RadioCircle(radio)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            leading?.invoke()
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
                 topChip?.let { ChipView(it) }
+                top?.invoke()
                 Text(title, color = titleColor, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
                 line?.let { Text(it, style = lineStyle, color = Parts.Muted) }
                 extra?.invoke()
@@ -241,7 +258,7 @@ fun CardRow(
                 Icon(
                     Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = null,
-                    tint = Parts.Brand,
+                    tint = Parts.Muted,
                     modifier = Modifier.size(22.dp),
                 )
             }
@@ -264,15 +281,23 @@ fun RadioCircle(selected: Boolean, modifier: Modifier = Modifier) {
 }
 
 /** The three kinds of status box (P19). */
-enum class StatusKind(val container: Color, val border: Color, val content: Color, val icon: ImageVector) {
+enum class StatusKind(
+    private val colours: () -> Triple<Color, Color, Color>,
+    val icon: ImageVector,
+) {
     /** Red: something failed. Stays until it is fixed or its button is pressed. */
-    FAILURE(Color(0xFFF6D6D2), Color(0xFFE0A49C), Color(0xFF5B1410), Icons.Filled.Warning),
+    FAILURE({ Triple(Palette.DangerContainer, Palette.DangerBorder, Palette.OnDangerContainer) }, Icons.Filled.Warning),
 
     /** Green: something worked, shown where the result is ("Report sent to …"). */
-    CONFIRMATION(Color(0xFFDCEBD3), Color(0xFFB5D1A6), Color(0xFF1F3D14), Icons.Filled.Check),
+    CONFIRMATION({ Triple(Palette.SuccessContainer, Palette.SuccessBorder, Palette.OnSuccessContainer) }, Icons.Filled.Check),
 
     /** Amber: something the person is asked to do. */
-    PROMPT(Parts.Amber, Parts.AmberBorder, Parts.AmberText, Icons.Outlined.Info),
+    PROMPT({ Triple(Parts.Amber, Parts.AmberBorder, Parts.AmberText) }, Icons.Outlined.Info);
+
+    // Read each time, so a status box follows dark mode.
+    val container: Color get() = colours().first
+    val border: Color get() = colours().second
+    val content: Color get() = colours().third
 }
 
 /** A status box: an icon, a title, a line, and one button. */
@@ -288,13 +313,13 @@ fun StatusBox(
     Column(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(Shape.Corner))
             .background(kind.container)
-            .border(1.dp, kind.border, RoundedCornerShape(16.dp))
+            .border(1.dp, kind.border, RoundedCornerShape(Shape.Corner))
             // Announced when it appears after a tap, as the mockup's role="status" is.
             .semantics(mergeDescendants = false) { liveRegion = LiveRegionMode.Polite }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = Space.L, vertical = Space.M),
+        verticalArrangement = Arrangement.spacedBy(Space.M),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(kind.icon, contentDescription = null, tint = kind.content, modifier = Modifier.size(24.dp))
@@ -305,10 +330,10 @@ fun StatusBox(
         }
         OutlinedButton(
             onClick = onButton,
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(Shape.Corner),
             border = BorderStroke(1.dp, kind.content),
-            colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White, contentColor = kind.content),
-            contentPadding = PaddingValues(horizontal = 18.dp),
+            colors = ButtonDefaults.outlinedButtonColors(containerColor = Palette.Surface, contentColor = kind.content),
+            contentPadding = PaddingValues(horizontal = Space.L),
             modifier = Modifier.heightIn(min = 48.dp),
         ) { Text(button, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
     }
@@ -363,12 +388,12 @@ private fun AppButton(
     state: ButtonState,
     primary: Boolean,
 ) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        val shape = RoundedCornerShape(14.dp)
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.S)) {
+        val shape = RoundedCornerShape(Shape.Corner)
         val content: @Composable () -> Unit = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 icon?.let { Icon(it, contentDescription = null, modifier = Modifier.size(24.dp)) }
-                Text(label, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text(label, fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             }
         }
         val size = Modifier.fillMaxWidth().heightIn(min = 56.dp)
@@ -379,7 +404,7 @@ private fun AppButton(
                 shape = shape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Parts.Brand,
-                    contentColor = Color.White,
+                    contentColor = Palette.OnAccent,
                     disabledContainerColor = Parts.OffBackground,
                     disabledContentColor = Parts.OffText,
                 ),
@@ -391,9 +416,10 @@ private fun AppButton(
                 enabled = state.enabled,
                 shape = shape,
                 border = BorderStroke(1.dp, if (state.enabled) Parts.ButtonBorder else Parts.OffBackground),
+                // Ink, not the accent: only the main button carries the accent.
                 colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = Color.White,
-                    contentColor = Parts.Brand,
+                    containerColor = Palette.Surface,
+                    contentColor = Parts.Ink,
                     disabledContainerColor = Parts.OffBackground,
                     disabledContentColor = Parts.OffText,
                 ),
@@ -435,11 +461,11 @@ fun BackBar(backLabel: String, onBack: () -> Unit, modifier: Modifier = Modifier
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, tint = Parts.Brand, modifier = Modifier.size(22.dp))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, tint = Parts.Ink, modifier = Modifier.size(22.dp))
                 // A long piece name is cut with an ellipsis rather than pushing the right text out.
                 Text(
                     backLabel,
-                    color = Parts.Brand,
+                    color = Parts.Ink,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -452,8 +478,8 @@ fun BackBar(backLabel: String, onBack: () -> Unit, modifier: Modifier = Modifier
                     color = Parts.Muted,
                     fontSize = 15.sp,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 12.dp).weight(1f, fill = false),
+                    // Short ("1 of 3"), so it keeps its width and the back label takes the rest.
+                    modifier = Modifier.padding(start = Space.M),
                 )
             }
         }
@@ -477,21 +503,30 @@ fun ScreenTitle(title: String, modifier: Modifier = Modifier, line: String? = nu
     }
 }
 
-/** The amber callout: a small label and a large line ("What it means for you"). */
+/**
+ * The callout: a small label and a large line ("What it means for you"). A white card with a
+ * thick ink bar at its start, so it leads by size and weight rather than by a second colour.
+ */
 @Composable
 fun Callout(label: String, text: String, modifier: Modifier = Modifier, icon: ImageVector? = null) {
     Row(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Parts.Amber)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .clip(RoundedCornerShape(Shape.Corner))
+            .background(Palette.Surface)
+            .border(1.dp, Parts.Border, RoundedCornerShape(Shape.Corner))
+            .height(IntrinsicSize.Min),
     ) {
-        icon?.let { Icon(it, contentDescription = null, tint = Parts.AmberText, modifier = Modifier.size(26.dp)) }
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(label, color = Parts.AmberText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Text(text, color = Parts.AmberStrong, fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold)
+        Box(Modifier.width(Space.XS).fillMaxHeight().background(Parts.Ink))
+        Row(
+            Modifier.padding(horizontal = Space.L, vertical = Space.M),
+            horizontalArrangement = Arrangement.spacedBy(Space.M),
+        ) {
+            icon?.let { Icon(it, contentDescription = null, tint = Parts.Ink, modifier = Modifier.size(24.dp)) }
+            Column(verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+                Text(label, color = Parts.Muted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(text, color = Parts.Ink, fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }
@@ -527,8 +562,8 @@ fun WelcomeContent(
 ) {
     // Scrolls: on a small phone with large text the two buttons would otherwise fall off the screen.
     Column(
-        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Space.L, vertical = Space.XL),
+        verticalArrangement = Arrangement.spacedBy(Space.L),
     ) {
         Wordmark(wordmark, tagline = tagline)
         ScreenTitle(title)
@@ -538,4 +573,72 @@ fun WelcomeContent(
         PrimaryButton(primary, onPrimary)
         SecondaryButton(secondary, onSecondary)
     }
+}
+
+/**
+ * A row that opens its answer in place (an accordion row): the title, a down or up arrow, and
+ * [content] under it while [open]. TalkBack reads it as a button with its state ("Open" or
+ * "Closed", or the caller's words), and it opens with a short ease-out (200 ms), as the design
+ * system's motion says. Rows sit in a [RowCard]; give every row but the first `divider = true`.
+ */
+@Composable
+fun ExpandRow(
+    title: String,
+    open: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    divider: Boolean = false,
+    enabled: Boolean = true,
+    openWord: String = "Open",
+    closedWord: String = "Closed",
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier.animateContentSize(tween(durationMillis = 200, easing = FastOutSlowInEasing))) {
+        if (divider) RowDivider()
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(enabled = enabled, role = Role.Button, onClick = onToggle)
+                .semantics { stateDescription = if (open) openWord else closedWord }
+                .heightIn(min = 60.dp)
+                .padding(start = Space.L, end = Space.M, top = Space.M, bottom = Space.M),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.M),
+        ) {
+            Text(
+                title,
+                color = if (enabled) Parts.Ink else Parts.OffText,
+                fontSize = 18.sp,
+                lineHeight = 24.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                contentDescription = null,
+                tint = Parts.Muted,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        if (open) {
+            Column(
+                Modifier.fillMaxWidth().padding(start = Space.L, end = Space.L, bottom = Space.L),
+                verticalArrangement = Arrangement.spacedBy(Space.S),
+                content = content,
+            )
+        }
+    }
+}
+
+/** A small label above a block of text ("How to fix it", "Tool"): muted, semibold, a heading. */
+@Composable
+fun SectionLabel(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        color = Parts.Muted,
+        fontSize = 15.sp,
+        lineHeight = 20.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = modifier.semantics { heading() },
+    )
 }

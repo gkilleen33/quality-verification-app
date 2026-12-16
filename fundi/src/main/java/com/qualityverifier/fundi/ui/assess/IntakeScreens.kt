@@ -1,5 +1,6 @@
 package com.qualityverifier.fundi.ui.assess
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -131,6 +132,20 @@ fun IntakeFlow(
     var purpose by remember { mutableStateOf<FundiPurpose?>(null) }
     var details by remember { mutableStateOf("") }
 
+    // The phone's Back steps back one question, as the on-screen Back does, instead of
+    // leaving the whole assessment (UI revamp, December 2026).
+    BackHandler {
+        when (step) {
+            Step.NAME -> onCancel()
+            Step.STUDIO -> step = Step.NAME
+            Step.WORKERS -> if (askName) step = if (askStudio) Step.STUDIO else Step.NAME else onCancel()
+            Step.FINISHED -> step = Step.WORKERS
+            Step.LANGUAGE -> step = afterWorkers.takeIf { it == Step.FINISHED } ?: Step.WORKERS
+            Step.PURPOSE -> step = Step.LANGUAGE
+            Step.DETAILS -> step = Step.PURPOSE
+        }
+    }
+
     fun finish(intake: FundiIntake) {
         if (intake.isComplete) {
             onComplete(intake, name.trim().ifEmpty { null }, workedOn, studio ?: PieceStudioChoice.NotAsked)
@@ -196,7 +211,7 @@ fun IntakeFlow(
             // Who worked on it, while the manager is standing over the piece and knows.
             // A report on one part of the piece later names these people.
             Step.WORKERS -> {
-                Title("Who worked on this?")
+                Title(labels.intakeWhoWorked)
                 WorkerPicker(
                     itemType = itemType,
                     roster = roster,
@@ -378,6 +393,7 @@ fun StudioTodayQuestion(
     onAnswer: (studioId: String?) -> Unit,
     onCancel: () -> Unit,
 ) {
+    BackHandler(onBack = onCancel)
     IntakeColumn {
         Title(labels.todayStudioTitle)
         Choices(studios.map { each -> each.name to { onAnswer(each.id) } } + (labels.todayStudioOwn to { onAnswer(null) }))

@@ -63,7 +63,7 @@ fun MainScaffold(
                             onClick = { onSelect(tab) },
                             icon = { Icon(tab.icon, contentDescription = null) },
                             label = { Text(tab.label(words)) },
-                            colors = NavigationBarItemDefaults.colors(indicatorColor = Parts.StripBackground),
+                            colors = NavigationBarItemDefaults.colors(indicatorColor = com.qualityverifier.ui.theme.Palette.AccentContainer),
                             modifier = Modifier.widthIn(max = 140.dp),
                         )
                     }

@@ -2,6 +2,7 @@ package com.qualityverifier.text
 
 import com.qualityverifier.domain.Diagnosis
 import com.qualityverifier.domain.Finding
+import com.qualityverifier.domain.Severity
 
 /**
  * The Fundi Bora reply as a list of improvements, with a page per improvement (v0.7.0,
@@ -51,6 +52,15 @@ fun improvementRows(diagnosis: Diagnosis, pages: PageQuestions = PageQuestions.N
  * customer_line as it stands (no field of its own), or blank when it has none.
  */
 fun customersNoticeFirst(rows: List<ImprovementRow>): String = rows.firstOrNull()?.finding?.customerLine.orEmpty().trim()
+
+/**
+ * How many improvements of each severity, worst first, leaving out severities with none and
+ * findings the model gave no severity (UI revamp, December 2026: the counts on top of the list).
+ */
+fun severityCounts(rows: List<ImprovementRow>): List<Pair<Severity, Int>> =
+    listOf(Severity.SERIOUS, Severity.MODERATE, Severity.MINOR, Severity.COSMETIC)
+        .map { severity -> severity to rows.count { it.finding.severity == severity } }
+        .filter { it.second > 0 }
 
 /** "Previous improvement" and "Next improvement": positions in the list, stopping at both ends. */
 object ImprovementPaging {

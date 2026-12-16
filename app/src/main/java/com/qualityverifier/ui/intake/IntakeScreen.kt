@@ -130,7 +130,7 @@ private fun CarriedIntake(
             )
             RowCard(heading = labels.intakeCarriedHeading) {
                 CardRow(carriedRecap(carried, labels), chevron = false)
-                CardRow(labels.intakeStartOver, onClick = onStartOver, divider = true, titleColor = Parts.Brand)
+                CardRow(labels.intakeStartOver, onClick = onStartOver, divider = true, titleColor = Parts.Ink)
             }
         }
     }
@@ -260,7 +260,7 @@ private fun QuestionCard(topic: IntakeTopic, page: IntakePage, labels: ReportLab
             }
         }
         if (!explaining) {
-            CardRow(labels.intakeSomethingElse, onClick = { onChange(page.openExplain(topic)) }, divider = true, titleColor = Parts.Brand, chevron = false)
+            CardRow(labels.intakeSomethingElse, onClick = { onChange(page.openExplain(topic)) }, divider = true, titleColor = Parts.Ink, chevron = false)
         } else {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                 OutlinedTextField(

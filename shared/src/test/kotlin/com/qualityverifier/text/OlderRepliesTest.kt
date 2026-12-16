@@ -134,4 +134,27 @@ class OlderRepliesTest {
         val newer = older.copy(findings = older.findings.map { it.copy(fixLine = "Fix it.") })
         assertSame(newer, olderReplyAsList(null, newer))
     }
+
+    @Test
+    fun `revamp - the counts on top are worst first and skip severities with none`() {
+        val rows = listOf("minor", "serious", "minor", "").mapIndexed { i, id ->
+            com.qualityverifier.text.ImprovementRow(i + 1, com.qualityverifier.domain.Finding(title = "t$i", severityId = id))
+        }
+        org.junit.Assert.assertEquals(
+            listOf(com.qualityverifier.domain.Severity.SERIOUS to 1, com.qualityverifier.domain.Severity.MINOR to 2),
+            com.qualityverifier.text.severityCounts(rows),
+        )
+        org.junit.Assert.assertEquals("4 to fix", com.qualityverifier.text.FundiLabels.ENGLISH.toFix(4))
+    }
+
+    @Test
+    fun `revamp - Listen reads the problem, the customer's view and the fix, in the language shown`() {
+        val en = com.qualityverifier.text.FundiLabels.ENGLISH
+        org.junit.Assert.assertEquals(
+            "Gap at the joint. The bed will wobble. Glue and clamp it.",
+            en.readAloudText("Gap at the joint", "The bed will wobble.", "Glue and clamp it.", ""),
+        )
+        org.junit.Assert.assertEquals("Listen", en.listen)
+        org.junit.Assert.assertEquals("Sikiliza", com.qualityverifier.text.FundiLabels.SWAHILI.listen)
+    }
 }

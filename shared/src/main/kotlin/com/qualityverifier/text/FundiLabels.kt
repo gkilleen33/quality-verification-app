@@ -516,6 +516,44 @@ data class FundiLabels(
      * deleted. Everything else (the password fields, sign-out) reads the same in both apps,
      * so it stays Kagua's and stays in one place.
      */
+    // ---- Setup additions (UI revamp, December 2026). In the body, not the constructor: the
+    // constructor is at the Java limit of 255 parameters. Setup is English-only, so SWAHILI
+    // sharing these is no loss (see TRANSLATION STATUS above).
+    /** Under the tools while any is unanswered: the tools come before the first assessment (Grady, 5 Dec 2026). */
+    val setupToolsAnswerAll = "Answer every tool to go on. \"Don't know what this tool is\" is an answer too."
+    /** After setup is saved: register workers, second only to the tools (Nathan, 5 Dec 2026). */
+    val setupTeamTitle = "Do people work with you?"
+    val setupTeamBlurb = "Add them now, so your reports and assessments can name who made each part. " +
+        "You can also do it later from Home."
+    val setupTeamYes = "Yes, add my workers"
+    val setupTeamNo = "No, I work alone"
+
+    /**
+     * The count on top of the improvement list: "3 to fix" (UI revamp, December 2026). The
+     * Kiswahili is UNREVIEWED, as the rest of [SWAHILI] is.
+     */
+    fun toFix(n: Int): String = if (code.trim().lowercase().startsWith("sw")) "Vya kurekebisha: $n" else "$n to fix"
+
+    /** The read-aloud button on an improvement's page (UI revamp, December 2026). Kiswahili UNREVIEWED. */
+    val listen: String get() = if (code.trim().lowercase().startsWith("sw")) "Sikiliza" else "Listen"
+    val stopListening: String get() = if (code.trim().lowercase().startsWith("sw")) "Simamisha" else "Stop"
+
+    /** What Listen reads: the problem, what the customer thinks, and how to fix it. */
+    fun readAloudText(title: String, customer: String, fix: String, tool: String): String =
+        listOf(title, customer, fix, tool).map { it.trim() }.filter { it.isNotEmpty() }
+            .joinToString(". ") { it.trimEnd('.') } + "."
+
+    private val sw: Boolean get() = code.trim().lowercase().startsWith("sw")
+    /** The intake's "Who worked on this?" (was written into the screen). Kiswahili UNREVIEWED. */
+    val intakeWhoWorked: String get() = if (sw) "Nani alifanya kazi hii?" else "Who worked on this?"
+    /** Marking an improvement fixed (UI revamp, December 2026). Kiswahili UNREVIEWED. */
+    val markFixed: String get() = if (sw) "Nimerekebisha" else "Mark as fixed"
+    val markedFixed: String get() = if (sw) "Imerekebishwa · Ondoa" else "Fixed · Undo"
+    val markedFixedNote: String get() = if (sw) "Umeweka alama wewe mwenyewe. Kagua kipande upya kuthibitisha."
+        else "Marked by you. Re-assess the piece to check it."
+    val fixedTag: String get() = if (sw) "Imerekebishwa" else "Fixed"
+    fun markedFixedOf(fixed: Int, total: Int): String = if (sw) "$fixed kati ya $total zimerekebishwa" else "$fixed of $total marked fixed"
+
     fun onSettings(base: AuthLabels): AuthLabels = base.copy(
         recordLocationLabel = assessLocationSwitch,
         recordLocationHint = assessLocationHint,
@@ -927,6 +965,29 @@ data class FundiLabels(
          * switching never changes a word Claude reads; and the other screens have no switch.
          */
         val SWAHILI: FundiLabels = ENGLISH.copy(
+            // The intake's questions (UI revamp, December 2026), shown in the phone's language
+            // before the reply-language switch exists. UNREVIEWED, as the rest of this copy.
+            intakeContinue = "Endelea",
+            intakeFinishedHint = "Kama kimekamilika, unaweza kutuma ukaguzi huu kwa mteja kwenye ripoti.",
+            intakeFinishedNo = "Hapana, bado ninakitengeneza",
+            intakeFinishedTitle = "Je, kipande hiki kimekamilika?",
+            intakeFinishedYes = "Ndiyo, kimekamilika",
+            intakeIssueTitle = "Ulirekebisha tatizo gani?",
+            intakeLanguageTitle = "Tutumie lugha gani?",
+            intakeNameHint = "Meza ya chakula ya hoteli",
+            intakeNameSkip = "Ruka",
+            intakeNameTitle = "Unakiitaje kipande hiki?",
+            intakeNoPriorIssues = "Hakuna matokeo ya awali yaliyohifadhiwa kwa kipande hiki. " +
+                "Eleza tatizo ulilorekebisha.",
+            intakePurposeTitle = "Unataka nini kutoka kwa ukaguzi huu?",
+            intakeReturningTitle = "Unataka kuangalia nini kwenye kipande hiki?",
+            intakeStudioNoticeFormat = "Meneja wa {studio} anaweza kuona ukaguzi wako wa kipande hiki.",
+            intakeStudioTitle = "Kipande hiki ni cha karakana gani?",
+            setupBack = "Rudi",
+            studioOwnJob = "Kazi yangu mwenyewe",
+            todayStudioOwn = "Karakana yangu mwenyewe",
+            todayStudioTitle = "Leo uko karakana gani?",
+            workerAddTitle = "Ongeza mfanyakazi",
             code = "sw",
             diagnosisHeading = "Utambuzi",
             whatHappenedHeading = "KILICHOTOKEA",

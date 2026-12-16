@@ -1,5 +1,7 @@
 package com.qualityverifier.ui.parts
 
+import com.qualityverifier.ui.theme.Palette
+
 import androidx.compose.ui.graphics.toArgb
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,9 +37,16 @@ class PartsTest {
     }
 
     @Test
-    fun `a failure box is red and a confirmation green, as the mockups draw them`() {
-        assertEquals(0xFFF6D6D2.toInt(), StatusKind.FAILURE.container.toArgb())
-        assertEquals(0xFF5B1410.toInt(), StatusKind.FAILURE.content.toArgb())
-        assertEquals(0xFFDCEBD3.toInt(), StatusKind.CONFIRMATION.container.toArgb())
+    fun `a failure box is red and a confirmation green, from the one palette`() {
+        assertEquals(Palette.DangerContainer, StatusKind.FAILURE.container)
+        assertEquals(Palette.OnDangerContainer, StatusKind.FAILURE.content)
+        assertEquals(Palette.SuccessContainer, StatusKind.CONFIRMATION.container)
+    }
+
+    @Test
+    fun `the accent is spent on the main button only, never on arrows or the back link`() {
+        assertEquals(Palette.Accent, Parts.Brand)
+        assertNotEquals(Palette.Accent, Parts.Ink)
+        assertNotEquals(Palette.Accent, Parts.Muted)
     }
 }

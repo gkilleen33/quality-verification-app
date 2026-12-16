@@ -55,13 +55,13 @@ import com.qualityverifier.ui.theme.verdictColors
 
 /**
  * The furniture type above each assessment screen (v0.7.1, row 57): 22sp, extra bold, in the
- * brand brown, inset 16dp, so the customer always sees what is being checked.
+ * ink, inset 16dp, so the customer always sees what is being checked.
  */
 @Composable
 fun FurnitureKicker(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
-        color = Parts.Brand,
+        color = Parts.Ink,
         fontSize = 22.sp,
         lineHeight = 28.sp,
         fontWeight = FontWeight.ExtraBold,
@@ -121,7 +121,7 @@ fun ReportView(
         if (verdict.questions.isNotEmpty()) {
             RowCard(heading = labels.askAboutThis) {
                 verdict.questions.forEachIndexed { i, question ->
-                    CardRow(question, onClick = { onAskQuestion(question) }, divider = i > 0, titleColor = Parts.Brand)
+                    CardRow(question, onClick = { onAskQuestion(question) }, divider = i > 0, titleColor = Parts.Ink)
                 }
             }
         }
@@ -194,7 +194,7 @@ fun ProblemPage(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text(itemName, color = Parts.Brand, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.ExtraBold)
+                Text(itemName, color = Parts.Ink, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.ExtraBold)
                 severityChip(defect.severity, labels)?.let { ChipView(it, fontSize = 15) }
                 Text(
                     defect.title,
@@ -296,7 +296,7 @@ fun ProblemsDone(
                 Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text(itemName, color = Parts.Brand, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.ExtraBold)
+                Text(itemName, color = Parts.Ink, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.ExtraBold)
                 ScreenTitle(words.thatsAll(count), line = words.askSeller(count))
                 PrimaryButton(words.backToWholeReport, onClick = onBackToReport)
                 onCheckAnother?.let { SecondaryButton(words.checkAnother(itemName.lowercase()), onClick = it) }
