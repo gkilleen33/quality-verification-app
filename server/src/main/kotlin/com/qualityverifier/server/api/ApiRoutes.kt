@@ -265,6 +265,17 @@ fun Route.apiRoutes(
             call.respond(ApiPage(rows.take(limit), rows.size > limit, limit, offset))
         }
 
+        // Every deleted account: its id, its app and when (row 93). The record of deletions kept
+        // off the server is pulled from here, so a restore can repeat each deletion. No number
+        // and no name, unlike /users, so the pull holds nothing identifying.
+        get("/account-deletions") {
+            requireKey() ?: return@get
+            val limit = call.limit()
+            val offset = call.offset()
+            val rows = store.accountDeletions(limit + 1, offset)
+            call.respond(ApiPage(rows.take(limit), rows.size > limit, limit, offset))
+        }
+
         /**
          * The photo bytes.
          *

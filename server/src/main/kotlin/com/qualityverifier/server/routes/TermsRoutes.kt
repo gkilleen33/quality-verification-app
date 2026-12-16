@@ -238,9 +238,10 @@ private suspend fun ApplicationCall.agreeToMpesa(
 }
 
 /**
- * Records agreement to both boxes of PesaLog's terms screen (V33). A Fundi Bora account
- * only: PesaLog signs in with one. The rules are Fundi Bora's: the current version, a
- * published language, and the hash of the exact file the phone showed.
+ * Records agreement to both boxes of PesaLog's terms screen (V33), and with them reading and
+ * sending (row 96). A Fundi Bora account only: PesaLog signs in with one. The rules are Fundi
+ * Bora's: the current version, a published language, and the hash of the exact file the phone
+ * showed.
  *
  * `consents.audience` is still the account's, `fundi`; what says these rows are PesaLog's
  * is their kinds.
@@ -266,7 +267,10 @@ private suspend fun ApplicationCall.agreeToTrackerTerms(
         respond(HttpStatusCode.Conflict, ErrorResponse("terms_text_mismatch"))
         return
     }
-    terms.consents.agree(
+    // From the terms of 2026-12-15, accepting them is agreeing to reading and sending too (row 96),
+    // each recorded unless the person withdrew it (ConsentStore.agreeTrackerTerms). The phone
+    // then takes the server's answers and turns on what was recorded.
+    val recorded = terms.consents.agreeTrackerTerms(
         user.id,
         Agreement(
             audience = user.audience,
@@ -275,10 +279,12 @@ private suspend fun ApplicationCall.agreeToTrackerTerms(
             textSha256 = file.sha256,
             appVersion = appVersion,
         ),
-        ConsentKind.TRACKER_TERMS_SCREEN,
     )
     terms.gate.forget(user.id)
-    log.info("Recorded agreement to PesaLog's terms {} ({}) for user {}", current, language.id, user.id)
+    log.info(
+        "Recorded agreement to ExpenseLog's terms {} ({}) for user {}: {}",
+        current, language.id, user.id, recorded.joinToString(", ") { it.id },
+    )
     respond(HttpStatusCode.NoContent)
 }
 

@@ -104,8 +104,12 @@ interface TrackerStore {
      * how many rows went, all in one transaction. Without the withdrawal, the next upload
      * would start refilling what the person just asked to have deleted. No consent row is
      * changed or removed; the withdrawal is a new one, as in Settings.
+     *
+     * [appVersion] is the build that asked, from the app's own route; null from the admin
+     * portal (row 89), which acts for the person on an emailed request and has no build to
+     * name. V46 allows an empty app version on a withdrawal of sending, and on nothing else.
      */
-    suspend fun deleteAll(userId: String, audience: Audience, appVersion: Int): TrackerDeletion
+    suspend fun deleteAll(userId: String, audience: Audience, appVersion: Int?): TrackerDeletion
 }
 
 class PostgresTrackerStore(private val dataSource: DataSource) : TrackerStore {
@@ -227,54 +231,44 @@ class PostgresTrackerStore(private val dataSource: DataSource) : TrackerStore {
         Unit
     }
 
-    override suspend fun deleteAll(userId: String, audience: Audience, appVersion: Int): TrackerDeletion = tx { connection ->
-        connection.lockAccount(userId)
-        // ConsentStore.withdraw's statement, here so it shares this transaction and lock.
-        val withdrawn = connection.prepareStatement(
-            """
-            insert into consents (user_id, kind, action, audience, app_version)
-            select ?::uuid, 'tracker_send', 'withdrawn', ?, ?
-             where (select action from consents
-                     where user_id = ?::uuid and kind = 'tracker_send'
-                     order by id desc limit 1) = 'agreed'
-            """.trimIndent()
-        ).use { statement ->
+    override suspend fun deleteAll(userId: String, audience: Audience, appVersion: Int?): TrackerDeletion = tx { connection ->
+        // V47's function (row 93): the lock, the withdrawal of sending, both deletes and the
+        // tracker_deletions row, in this transaction. The restore step runs the same function,
+        // so a deletion repeated after a restore is the deletion the server made.
+        connection.prepareStatement(DELETE_TRACKER_RECORDS).use { statement ->
             statement.setString(1, userId)
             statement.setString(2, audience.id)
-            statement.setInt(3, appVersion)
-            statement.setString(4, userId)
-            statement.executeUpdate() > 0
-        }
-        fun delete(table: String): Int =
-            connection.prepareStatement("delete from $table where user_id = ?::uuid").use { statement ->
-                statement.setString(1, userId)
-                statement.executeUpdate()
+            statement.setNullableInt(3, appVersion)
+            statement.executeQuery().use { rows ->
+                check(rows.next()) { "delete_tracker_records answered no row" }
+                TrackerDeletion(
+                    transactions = rows.getInt(1),
+                    unreadDays = rows.getInt(2),
+                    sendingWithdrawn = rows.getBoolean(3),
+                )
             }
-        val deletion = TrackerDeletion(
-            transactions = delete("tracker_transactions"),
-            unreadDays = delete("tracker_unread_counts"),
-            sendingWithdrawn = withdrawn,
-        )
-        connection.prepareStatement(
-            """
-            insert into tracker_deletions (user_id, transactions_deleted, unread_days_deleted, app_version)
-            values (?::uuid, ?, ?, ?)
-            """.trimIndent()
-        ).use { statement ->
-            statement.setString(1, userId)
-            statement.setInt(2, deletion.transactions)
-            statement.setInt(3, deletion.unreadDays)
-            statement.setInt(4, appVersion)
-            statement.executeUpdate()
         }
-        deletion
+    }
+
+    companion object {
+        /** V47's function (row 93), as deleteAll calls it; the restore step calls the same function. */
+        const val DELETE_TRACKER_RECORDS =
+            "select payments_deleted, daily_counts_deleted, sending_withdrawn from delete_tracker_records(?::uuid, ?, ?)"
+
+        /**
+         * The account's ExpenseLog lock, bound with the account's id. The key is built in SQL
+         * from the id's text form, as V47's function builds it, so every ExpenseLog write, an
+         * acceptance of the terms (ConsentStore.agreeTrackerTerms) and a deletion queue on one
+         * key however the id was written.
+         */
+        const val TRACKER_LOCK = "select pg_advisory_xact_lock(hashtextextended('tracker:' || ?::uuid::text, 0))"
     }
 }
 
 /** Serialises this account's PesaLog writes until the transaction ends (see [TrackerStore]). */
 private fun Connection.lockAccount(userId: String) {
-    prepareStatement("select pg_advisory_xact_lock(hashtextextended(?, 0))").use { statement ->
-        statement.setString(1, "tracker:$userId")
+    prepareStatement(PostgresTrackerStore.TRACKER_LOCK).use { statement ->
+        statement.setString(1, userId)
         statement.executeQuery().close()
     }
 }
@@ -297,4 +291,9 @@ private fun Connection.sendingAgreed(userId: String): Boolean =
 
 private fun PreparedStatement.setNullableDecimal(index: Int, value: BigDecimal?) {
     if (value == null) setNull(index, Types.NUMERIC) else setBigDecimal(index, value)
+}
+
+/** Typed as an integer even when null, so `select ?` in an insert still names an integer. */
+private fun PreparedStatement.setNullableInt(index: Int, value: Int?) {
+    if (value == null) setNull(index, Types.INTEGER) else setInt(index, value)
 }

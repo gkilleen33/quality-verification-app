@@ -132,11 +132,15 @@ class TrackerContainer(
      * A withdrawal made offline is sent first, for a few seconds at most, while the tokens
      * still work: the account guard forgets it if a different account signs in next, and the
      * server would then keep an agreement the person withdrew.
+     *
+     * Answers owed since the terms are no longer owed (row 98): the next sign-in passes the terms
+     * screen again, which owes them again.
      */
     suspend fun signOut() {
         withTimeoutOrNull(SIGN_OUT_FLUSH_MILLIS) {
             runCatching { repository.sendWithdrawals() }
         }
+        repository.signedOut()
         tokenProvider.signOut()
     }
 

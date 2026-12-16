@@ -471,6 +471,105 @@ class MigrationsTest {
         assertTrue("V43's self-test does not run the store's statement: $store", text.contains("$store;"))
     }
 
+    /**
+     * Past Users searches lose their numbers (row 73, V45). The replacement and its self-test
+     * must run one statement, or the self-test proves a rule the replacement does not apply;
+     * and it must write the words the route writes for a new search. The rule itself is
+     * isPhoneShaped's, which V45's self-test checks on a database in the deploy rehearsal.
+     */
+    @Test
+    fun `row 73 - V45 replaces phone-shaped searches by the statement its self-test checks`() {
+        val text = sqlOf(files.first { it.name == "V45__search_audit_without_numbers.sql" })
+        val statement = Regex("""UPDATE admin_audit SET detail = '([^']*)' WHERE action = 'search-users' AND (.*?);""")
+        val found = statement.findAll(text).toList()
+        assertEquals("V45 runs its replacement once in the self-test and once for real", 2, found.size)
+        assertEquals("the self-test and the replacement differ", found[0].value, found[1].value)
+        assertEquals(
+            "V45 writes other words than the route",
+            com.qualityverifier.server.routes.SEARCHED_BY_PHONE,
+            found[1].groupValues[1],
+        )
+        // Java's \s, named one by one, plus the brackets, the dot and the hyphen: the SQL below
+        // is that pattern only while normalisePhone's is this one.
+        assertEquals("""[\s().-]""", com.qualityverifier.server.routes.PHONE_SEPARATORS.pattern)
+        assertTrue(
+            "V45 removes other characters than normalisePhone: ${found[1].groupValues[2]}",
+            found[1].groupValues[2].contains(
+                "'[ ' || chr(9) || chr(10) || chr(11) || chr(12) || chr(13) || '().-]', '', 'g') ~ '^[+]?[0-9]+$'",
+            ),
+        )
+    }
+
+    /**
+     * The portal's withdrawal of sending names no app version (row 89, V46), and nothing else
+     * may go without one. The CHECK's first branch names IS NOT NULL because a CHECK passes when
+     * its test is unknown; V46's self-test proves the four cases on a database.
+     */
+    @Test
+    fun `row 89 - V46 allows an empty app version on a withdrawal of sending only`() {
+        val text = sqlOf(files.first { it.name == "V46__portal_sending_withdrawal.sql" })
+        assertTrue(
+            "V46 does not make consents.app_version optional",
+            text.contains("ALTER TABLE consents ALTER COLUMN app_version DROP NOT NULL;"),
+        )
+        assertTrue(
+            "V46's CHECK is not the one plan v2 section 12 gives",
+            text.contains(
+                "ALTER TABLE consents ADD CONSTRAINT consents_app_version_positive CHECK ((app_version IS NOT NULL AND app_version > 0) " +
+                    "OR (app_version IS NULL AND action = 'withdrawn' AND kind = 'tracker_send'));",
+            ),
+        )
+        // A tripwire, not a ban: a later kind of sending withdrawal (plan v2 section 12) must widen
+        // the CHECK, and then this test changes with it, keeping the IS NOT NULL branch.
+        val later = files.filter { versionOf(it) > 46 && sqlOf(it).contains("consents_app_version_positive") }
+        assertTrue(
+            "${later.map { it.name }} changes V46's CHECK; if that is intended, update this test, and keep " +
+                "(app_version IS NOT NULL AND app_version > 0) as its first branch",
+            later.isEmpty(),
+        )
+    }
+
+    /**
+     * One deletion of ExpenseLog records (row 93): the server's deleteAll and the restore step
+     * both call V47's function, so a deletion repeated after a restore is the one the server made.
+     * V47's self-test proves the function on a database in the deploy rehearsal.
+     */
+    @Test
+    fun `row 93 - deleteAll and the restore step call V47's function`() {
+        val text = sqlOf(files.first { it.name == "V47__delete_tracker_records.sql" })
+        assertTrue(
+            "V47 does not define the function the store calls",
+            text.contains(
+                "CREATE FUNCTION delete_tracker_records(target uuid, account_audience text, deleting_app_version integer) " +
+                    "RETURNS TABLE (payments_deleted integer, daily_counts_deleted integer, sending_withdrawn boolean)",
+            ),
+        )
+        assertEquals(
+            "select payments_deleted, daily_counts_deleted, sending_withdrawn from delete_tracker_records(?::uuid, ?, ?)",
+            com.qualityverifier.server.tracker.PostgresTrackerStore.DELETE_TRACKER_RECORDS,
+        )
+        val store = File("src/main/kotlin/com/qualityverifier/server/tracker/TrackerStore.kt").readText()
+            .substringAfter("override suspend fun deleteAll").substringBefore("companion object")
+        assertTrue("deleteAll does not call V47's function", store.contains("prepareStatement(DELETE_TRACKER_RECORDS)"))
+        // Every step deleteAll took before, in its order, and the self-test's no-version call.
+        listOf(
+            "PERFORM pg_advisory_xact_lock(hashtextextended('tracker:' || target::text, 0));",
+            "INSERT INTO consents (user_id, kind, action, audience, app_version) SELECT target, 'tracker_send', 'withdrawn', account_audience, deleting_app_version",
+            "ORDER BY c.id DESC LIMIT 1) = 'agreed';",
+            "DELETE FROM tracker_transactions WHERE user_id = target;",
+            "DELETE FROM tracker_unread_counts WHERE user_id = target;",
+            "INSERT INTO tracker_deletions (user_id, transactions_deleted, unread_days_deleted, app_version) VALUES (target, payments, days, deleting_app_version);",
+            "delete_tracker_records(probe, 'fundi', NULL)",
+        ).fold(-1) { after, step ->
+            val at = text.indexOf(step)
+            assertTrue("V47 lacks, or reorders, '$step'", at > after)
+            at
+        }
+        val script = File("../tools/reapply-deletions.sh").readText()
+        assertTrue("the restore step does not call V47's function", script.contains("delete_tracker_records("))
+        assertTrue("the restore step does not call anonymise_user", script.contains("anonymise_user("))
+    }
+
     @Test
     fun `versions are sequential with no gaps or repeats`() {
         // A gap usually means a file was renamed and the old version is still recorded in

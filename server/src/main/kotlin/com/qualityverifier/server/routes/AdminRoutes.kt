@@ -1,11 +1,18 @@
 package com.qualityverifier.server.routes
 
 import com.qualityverifier.domain.Audience
+import com.qualityverifier.server.admin.AccountDeleted
+import com.qualityverifier.server.admin.AccountForDeletion
 import com.qualityverifier.server.admin.AdminSession
+import com.qualityverifier.server.admin.CONFIRMATION_METHODS
+import com.qualityverifier.server.admin.DeletionAnswer
+import com.qualityverifier.server.admin.UserRow
 import com.qualityverifier.server.admin.appName
+import com.qualityverifier.server.admin.deleteAccountPage
 import com.qualityverifier.server.admin.audienceNoun
 import com.qualityverifier.server.db.FeedbackStore
 import com.qualityverifier.server.api.ApiKeyStore
+import com.qualityverifier.server.api.deletionApp
 import com.qualityverifier.server.admin.apiKeysPage
 import com.qualityverifier.server.admin.AdminStore
 import com.qualityverifier.server.admin.Enrolment
@@ -20,8 +27,13 @@ import com.qualityverifier.server.admin.loginPage
 import com.qualityverifier.server.admin.overviewPage
 import com.qualityverifier.server.admin.twoFactorPage
 import com.qualityverifier.server.admin.usersPage
+import com.qualityverifier.server.admin.deleteExpenseLogPage
+import com.qualityverifier.server.admin.expenseLogCounts
 import com.qualityverifier.server.auth.Passwords
 import com.qualityverifier.server.blobs.BlobStore
+import com.qualityverifier.server.terms.TermsGate
+import com.qualityverifier.server.tracker.TrackerDeletion
+import com.qualityverifier.server.tracker.TrackerStore
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.plugins.origin
@@ -52,6 +64,7 @@ import org.slf4j.LoggerFactory
 import java.security.SecureRandom
 import java.time.Duration
 import java.util.Base64
+import java.util.UUID
 
 private val log = LoggerFactory.getLogger("com.qualityverifier.server.admin")
 
@@ -124,7 +137,17 @@ fun Route.adminRoutes(
      * second-factor bypass without the Secure flag.
      */
     secureCookie: Boolean = true,
+    /**
+     * ExpenseLog's records and the consent check, for "Delete ExpenseLog records" (row 89).
+     * Null on a server with no database; then no row offers the action and its routes are not
+     * mounted, so they answer 404.
+     */
+    trackerStore: TrackerStore? = null,
+    termsGate: TermsGate? = null,
 ) {
+
+    /** Whether the Users list offers row 89's action on live Fundi Bora rows. */
+    val expenseLog = trackerStore != null && termsGate != null
 
     route("/admin") {
 
@@ -290,16 +313,27 @@ fun Route.adminRoutes(
             // rather than show an empty page that looks like an account list with nothing
             // in it.
             val app = call.app()
-            val page = store.users(PAGE_SIZE, offset, search, app)
+            // Row 73. Numbers are stored in one form, +254712345678 (V21), and the search
+            // matches part of it, so a number typed as 0712 345 678 found nothing. A
+            // phone-shaped search is put in the stored form first, as sign-in does; a name or
+            // business is searched as typed. The box still shows what the admin typed.
+            val phoneShaped = search?.let(::isPhoneShaped) == true
+            val query = search?.let { if (phoneShaped) normalisePhone(it) else it }
+            val page = store.users(PAGE_SIZE, offset, query, app)
             if (search != null) {
-                store.audit(session.adminId, session.email, "search-users", detail = search, ip = call.clientIp())
+                // Never the number itself: the audit trail outlives the account a deletion
+                // request names, and a number typed here would otherwise stay beside it.
+                store.audit(
+                    session.adminId, session.email, "search-users",
+                    detail = if (phoneShaped) SEARCHED_BY_PHONE else search, ip = call.clientIp(),
+                )
             }
             // One query for the whole page's accounts, not one per row.
             val quality = store.qualityRecords(page.items.map { it.id })
             call.respondHtml {
                 usersPage(
                     session, page, offset, PAGE_SIZE, search,
-                    quality = quality, audience = app,
+                    quality = quality, audience = app, expenseLog = expenseLog,
                 )
             }
         }
@@ -568,7 +602,7 @@ fun Route.adminRoutes(
             if (!isUuid(id) || !store.setTester(id, makeTester)) {
                 return@post respondUsers(
                     session, store, "That account could not be updated.",
-                    status = HttpStatusCode.NotFound,
+                    status = HttpStatusCode.NotFound, expenseLog = expenseLog,
                 )
             }
             store.audit(
@@ -579,7 +613,112 @@ fun Route.adminRoutes(
             respondUsers(
                 session, store,
                 if (makeTester) "Marked as an evaluator." else "No longer an evaluator.",
+                expenseLog = expenseLog,
             )
+        }
+
+        // ------------------------------------------------------- deletion
+
+        /**
+         * The confirmation page for deleting an account (row 73). It changes nothing, so it has
+         * no CSRF check; the POST below has one.
+         */
+        get("/users/{id}/delete") {
+            val session = requireAdmin() ?: return@get
+            val account = accountNamed(session, store, expenseLog) ?: return@get
+            if (account.user.deleted) {
+                return@get respondUsers(
+                    session, store, ALREADY_DELETED, status = HttpStatusCode.Conflict, expenseLog = expenseLog,
+                )
+            }
+            call.respondHtml { deleteAccountPage(session, account, DeletionAnswer()) }
+        }
+
+        /**
+         * Deletes an account on a person's request (row 73), by the database function the app's
+         * own "Delete my account" runs (AdminStore.deleteAccount).
+         *
+         * The account is read first, for its app (the word to type) and to answer an unknown
+         * id; an account's app never changes. An account deleted in the meantime, from its
+         * phone, is not refused here: anonymise_user answers false, and the audit line says so.
+         */
+        post("/users/{id}/delete") {
+            val (session, form) = requireCsrf(store) ?: return@post
+            val account = accountNamed(session, store, expenseLog) ?: return@post
+            val answer = deletionAnswer(form, appName(account.user.audience))
+            if (answer.problems.isNotEmpty()) {
+                return@post call.respondHtml(HttpStatusCode.BadRequest) {
+                    deleteAccountPage(session, account, answer)
+                }
+            }
+            val user = account.user
+            val deleted = store.deleteAccount(user.id)
+            // No number and no name: the target is the account's random id, and the detail
+            // says only what kind of account went and how the request was confirmed.
+            store.audit(
+                session.adminId, session.email, "delete-account", target = user.id,
+                detail = "app=${auditApp(user.audience)}; shop=${user.shopMode}; " +
+                    "linked_shop_deleted=${deleted.linkedShopDeleted}; " +
+                    "anonymised=${deleted.anonymised}; confirmed_by=${answer.confirmedBy}",
+                ip = call.clientIp(),
+            )
+            log.info(
+                "Portal delete of account {} by admin {}: anonymised {}, linked shop deleted {}",
+                user.id, session.email, deleted.anonymised, deleted.linkedShopDeleted,
+            )
+            if (!deleted.anonymised) {
+                return@post respondUsers(
+                    session, store, ALREADY_DELETED, status = HttpStatusCode.Conflict, expenseLog = expenseLog,
+                )
+            }
+            respondUsers(session, store, deletedMessage(user, deleted), expenseLog = expenseLog)
+        }
+
+        // Row 89. Mounted only with ExpenseLog's store and the consent check; without them
+        // (no database) these routes answer 404 and no row offers the link.
+        if (trackerStore != null && termsGate != null) {
+
+            /** The confirmation page for deleting an account's ExpenseLog records. Changes nothing. */
+            get("/users/{id}/delete-expenselog-records") {
+                val session = requireAdmin() ?: return@get
+                val account = expenseLogAccount(session, store) ?: return@get
+                call.respondHtml { deleteExpenseLogPage(session, account, DeletionAnswer()) }
+            }
+
+            /**
+             * Deletes every ExpenseLog payment and daily count the account sent, and withdraws
+             * its agreement to send, keeping the account (row 89). The store function the app's
+             * own "Delete my records from the server" calls, with no app version: the portal acts
+             * for the person, on an emailed request, from no build (V46).
+             */
+            post("/users/{id}/delete-expenselog-records") {
+                val (session, form) = requireCsrf(store) ?: return@post
+                val account = expenseLogAccount(session, store) ?: return@post
+                val answer = deletionAnswer(form, EXPENSELOG)
+                if (answer.problems.isNotEmpty()) {
+                    return@post call.respondHtml(HttpStatusCode.BadRequest) {
+                        deleteExpenseLogPage(session, account, answer)
+                    }
+                }
+                val user = account.user
+                val deletion = trackerStore.deleteAll(user.id, user.audience, appVersion = null)
+                // As the app's route does: the consent check caches each account's answers for
+                // up to ten seconds, and an upload in those seconds would pass the route, store
+                // nothing, and still be answered "accepted", so the phone would never send it.
+                termsGate.forget(user.id)
+                // The counts and the withdrawal, as tracker_deletions holds them; no number, no name.
+                store.audit(
+                    session.adminId, session.email, "delete-expenselog-records", target = user.id,
+                    detail = "transactions=${deletion.transactions}; unread_days=${deletion.unreadDays}; " +
+                        "sending_withdrawn=${deletion.sendingWithdrawn}; confirmed_by=${answer.confirmedBy}",
+                    ip = call.clientIp(),
+                )
+                log.info(
+                    "Portal delete of ExpenseLog records of account {} by admin {}: {} payments, {} daily counts, sending withdrawn {}",
+                    user.id, session.email, deletion.transactions, deletion.unreadDays, deletion.sendingWithdrawn,
+                )
+                respondUsers(session, store, expenseLogDeletedMessage(deletion), expenseLog = expenseLog)
+            }
         }
 
         // ------------------------------------------------------- API keys
@@ -649,7 +788,7 @@ fun Route.adminRoutes(
             // the change did nothing on the machine that mattered.
             val forgotten = store.revokeTrustedDevices(credentials.id)
             call.clearDeviceCookie()
-            store.audit(session.adminId, session.email, "change-own-password", detail = "forgot \$forgotten remembered browser(s)", ip = call.clientIp())
+            store.audit(session.adminId, session.email, "change-own-password", detail = "forgot $forgotten remembered browser(s)", ip = call.clientIp())
             respondAdmins(session, store, "Password changed. Remembered browsers were forgotten.", null)
         }
 
@@ -752,11 +891,13 @@ private suspend fun RoutingContext.respondUsers(
     store: AdminStore,
     notice: String?,
     status: HttpStatusCode = HttpStatusCode.OK,
+    /** Whether live Fundi Bora rows offer "Delete ExpenseLog records" (row 89). */
+    expenseLog: Boolean = false,
 ) {
     val page = store.users(PAGE_SIZE, 0, null)
     val quality = store.qualityRecords(page.items.map { it.id })
     call.respondHtml(status) {
-        usersPage(session, page, 0, PAGE_SIZE, null, notice, quality)
+        usersPage(session, page, 0, PAGE_SIZE, null, notice, quality, expenseLog = expenseLog)
     }
 }
 
@@ -793,6 +934,106 @@ private suspend fun RoutingContext.requireCsrf(store: AdminStore): Pair<AdminSes
         return null
     }
     return session to form
+}
+
+/**
+ * A Delete page's form (rows 73 and 89): the word typed and how the request was confirmed.
+ *
+ * Both POST routes call this, so the comparison lives in one place. The word passes with
+ * spaces at either end and in any capitals ("kagua", " fundi bora "); every other character
+ * counts, so "fundibora" and "fundi  bora" fail. The method is one of [CONFIRMATION_METHODS]'
+ * values, and nothing else is stored.
+ */
+private fun deletionAnswer(form: Parameters, word: String): DeletionAnswer {
+    val typed = form["confirm"].orEmpty()
+    val confirmedBy = form["confirmed_by"]?.takeIf { method -> CONFIRMATION_METHODS.any { it.first == method } }
+    val problems = listOfNotNull(
+        "Type $word to confirm.".takeUnless { typed.trim().equals(word, ignoreCase = true) },
+        "Choose how the request was confirmed.".takeIf { confirmedBy == null },
+    )
+    return DeletionAnswer(typed, confirmedBy, problems)
+}
+
+/**
+ * The account a Delete route's `{id}` names (rows 73 and 89), deleted or not, or null having
+ * answered with the Users list. A malformed id is answered as an unknown one.
+ */
+private suspend fun RoutingContext.accountNamed(
+    session: AdminSession,
+    store: AdminStore,
+    expenseLog: Boolean,
+): AccountForDeletion? {
+    val id = call.parameters["id"].orEmpty()
+    // In canonical form before it reaches SQL: UUID.fromString accepts "1-1-1-1-1", which
+    // PostgreSQL refuses with an error rather than finding nothing.
+    val account = if (isUuid(id)) store.account(UUID.fromString(id).toString()) else null
+    if (account == null) {
+        respondUsers(
+            session, store, "That account could not be found.",
+            status = HttpStatusCode.NotFound, expenseLog = expenseLog,
+        )
+    }
+    return account
+}
+
+/**
+ * [accountNamed], for "Delete ExpenseLog records" (row 89): a live Fundi Bora account, or null
+ * having answered. ExpenseLog signs in with Fundi Bora accounts only, so a Kagua row, personal
+ * or shop, holds no ExpenseLog records. A deleted account's went with it (anonymise_user, V33).
+ * A disabled account is allowed: the app's own route refuses it, so the portal is that
+ * person's only way to have their records deleted.
+ */
+private suspend fun RoutingContext.expenseLogAccount(session: AdminSession, store: AdminStore): AccountForDeletion? {
+    val account = accountNamed(session, store, expenseLog = true) ?: return null
+    val refusal = when {
+        account.user.audience != Audience.FUNDI ->
+            HttpStatusCode.BadRequest to "ExpenseLog uses Fundi Bora accounts only. Nothing was deleted."
+        account.user.deleted ->
+            HttpStatusCode.Conflict to "That account was deleted; its ExpenseLog records went with it."
+        else -> return account
+    }
+    respondUsers(session, store, refusal.second, status = refusal.first, expenseLog = true)
+    return null
+}
+
+/** The Users list's notice after "Delete ExpenseLog records" (row 89). */
+private fun expenseLogDeletedMessage(deletion: TrackerDeletion): String {
+    val deleted = "Deleted ${expenseLogCounts(deletion.transactions, deletion.unreadDays)}"
+    return if (deletion.sendingWithdrawn) {
+        "$deleted, and turned sending off. The account was not changed."
+    } else {
+        "$deleted. Sending was already off. The account was not changed."
+    }
+}
+
+private const val ALREADY_DELETED = "That account was already deleted. Nothing changed."
+
+/** The word typed to confirm "Delete ExpenseLog records" (row 89). */
+private const val EXPENSELOG = "ExpenseLog"
+
+/**
+ * A phone-shaped Users search's audit detail (row 73), in place of the digits. V45 wrote the
+ * same words over the searches recorded before it.
+ */
+internal const val SEARCHED_BY_PHONE = "searched by phone number"
+
+/**
+ * The app in a deletion's audit line (rows 73 and 89): its name as a key, not the audience id,
+ * and the name the record of deletions and the data API use (row 93).
+ */
+private fun auditApp(audience: Audience): String = deletionApp(audience)
+
+/** The Users list's notice after a deletion (row 73). */
+private fun deletedMessage(user: UserRow, deleted: AccountDeleted): String = when {
+    user.shopOfUserId != null ->
+        "Deleted the Kagua shop account. The Fundi Bora account on the same number was not changed."
+    user.audience == Audience.BUYER ->
+        "Deleted the Kagua account. Its assessments stay under a random ID."
+    deleted.linkedShopDeleted ->
+        "Deleted the Fundi Bora account, its ExpenseLog records, and its Kagua shop account. " +
+            "Their assessments stay under a random ID."
+    else ->
+        "Deleted the Fundi Bora account and its ExpenseLog records. Its assessments stay under a random ID."
 }
 
 private fun io.ktor.server.application.ApplicationCall.offset(): Int =

@@ -81,10 +81,10 @@ fun FundiSignInScreen(onSignedIn: () -> Unit, onRegister: () -> Unit) {
 /**
  * The first sign-up screen: invite code, name and number, then Proceed.
  *
- * The code decides which app the account is for — see `V16` — so a Kagua code typed in
- * here produces a Kagua account, and the server will then refuse it at every Fundi Bora
- * endpoint. Nothing on this screen can prevent that, because the client is deliberately
- * not told what the code grants; the refusal is the honest place for it to surface.
+ * The code decides which app the account is for — see `V16`. A Kagua code typed in here is
+ * refused by the server at sign-up (row 99), which knows the app from its X-App-Id header,
+ * and answered as an unusable code; nothing is created. Nothing on this screen checks the
+ * code, because the client is deliberately not told what the code grants.
  *
  * Proceed asks the server nothing: it checks the number's format and that the name and code
  * are filled in, then opens the password screen. A server call here would tell anyone who

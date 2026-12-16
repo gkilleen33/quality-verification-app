@@ -659,7 +659,14 @@ fun Application.module(
         }
 
         admin?.let {
-            adminRoutes(it.store, it.blobs, it.feedback, it.apiKeys, it.secureCookie)
+            // ExpenseLog's store and the consent check for row 89's action, from module's own
+            // parameters: Admin is built before either exists. Without them (no database) the
+            // portal offers no ExpenseLog action.
+            adminRoutes(
+                it.store, it.blobs, it.feedback, it.apiKeys, it.secureCookie,
+                trackerStore = tracker?.store,
+                termsGate = terms?.gate,
+            )
             // The read-only data API. Mounted alongside the portal because it shares the
             // key store the portal manages — a key with no page to revoke it from is a
             // credential nobody can take back.

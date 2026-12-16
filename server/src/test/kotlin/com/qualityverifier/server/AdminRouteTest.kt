@@ -2,6 +2,8 @@ package com.qualityverifier.server
 
 import com.qualityverifier.domain.Audience
 import com.qualityverifier.domain.QualityRecord
+import com.qualityverifier.server.admin.AccountDeleted
+import com.qualityverifier.server.admin.AccountForDeletion
 import com.qualityverifier.server.admin.AdminCredentials
 import com.qualityverifier.server.admin.AdminMessageRow
 import com.qualityverifier.server.admin.AdminRow
@@ -19,6 +21,19 @@ import com.qualityverifier.server.admin.TrustedDevice
 import com.qualityverifier.server.admin.UserRow
 import com.qualityverifier.server.auth.Passwords
 import com.qualityverifier.server.blobs.BlobStore
+import com.qualityverifier.domain.MobileMoneyNetwork
+import com.qualityverifier.domain.MpesaDirection
+import com.qualityverifier.domain.MpesaType
+import com.qualityverifier.server.terms.Agreement
+import com.qualityverifier.server.terms.ConsentAction
+import com.qualityverifier.server.terms.ConsentKind
+import com.qualityverifier.server.tracker.TrackerDeletion
+import com.qualityverifier.server.terms.TermsLanguage
+import com.qualityverifier.server.tracker.TrackerTransactionRow
+import com.qualityverifier.server.tracker.TrackerUnreadDay
+import com.qualityverifier.text.TrackerConsentText
+import java.math.BigDecimal
+import java.time.LocalDate
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.cookies.HttpCookies
 import io.ktor.client.request.forms.submitForm
@@ -336,6 +351,37 @@ class AdminRouteTest {
         assertTrue(body, body.contains("/admin/assessments?testers=1&amp;app=fundi"))
     }
 
+    // The search went into the app links as typed, so "&" ended the search, "#" started a
+    // fragment the server never sees, and "+" came back as a space.
+    @Test
+    fun `row 101 - app links encode a search containing an ampersand, a hash, and a plus`() = testApplication {
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+        val typed = "Tables & Chairs #12 +1"
+
+        val body = app.get("/admin/users?q=Tables%20%26%20Chairs%20%2312%20%2B1").bodyAsText()
+        assertEquals(typed, store.sawSearch)
+
+        // kotlinx.html writes the attribute's & as &amp;, which a browser reads back as &.
+        val fundi = Regex("""href="([^"]*app=fundi)"""").find(body)?.groupValues?.get(1)
+            ?.replace("&amp;", "&")
+            ?: error("no Fundi Bora link on the page")
+        assertEquals("/admin/users?q=Tables%20%26%20Chairs%20%2312%20%2B1&app=fundi", fundi)
+
+        app.get(fundi)
+        assertEquals("following the link searches for the same text", typed, store.sawSearch)
+        assertEquals(Audience.FUNDI, store.sawUsersAudience)
+
+        // And back to both apps, from the narrowed page.
+        val narrowed = app.get(fundi).bodyAsText()
+        val both = Regex("""href="(/admin/users\?q=[^"]*)">Both<""").find(narrowed)?.groupValues?.get(1)
+            ?: error("no Both link on the narrowed page")
+        app.get(both.replace("&amp;", "&"))
+        assertEquals(typed, store.sawSearch)
+        assertNull(store.sawUsersAudience)
+    }
+
     // anonymise_user nulls the phone of a closed account and keeps the row, but UserRow
     // declared it non-null — so the constructor would have thrown the first time anybody
     // closed an account, taking the *whole* page down rather than that one row.
@@ -648,6 +694,34 @@ class AdminRouteTest {
         )
 
         assertTrue(ADMIN_ID in store.devicesRevokedFor)
+    }
+
+    @Test
+    fun `row 100 - change-own-password audit line gives the number of browsers forgotten`() = testApplication {
+        // The line once read "forgot $forgotten remembered browser(s)" word for word: the
+        // dollar sign was escaped, so the template never ran.
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signInPassword()
+        app.submitForm("/admin/2fa", parameters { append("code", currentCode()); append("remember", "on") })
+        // A second remembered browser of this admin's, and one of somebody else's that the
+        // change must neither forget nor count.
+        store.trusted["another-browser"] = ADMIN_ID
+        store.trusted["someone-elses-browser"] = OTHER_ADMIN_ID
+        val csrf = app.csrfToken()
+
+        app.submitForm(
+            "/admin/password",
+            parameters {
+                append("csrf", csrf)
+                append("current", PASSWORD)
+                append("next", "a-brand-new-long-password")
+            },
+        )
+
+        val line = store.audits.single { it.action == "change-own-password" }
+        assertEquals("forgot 2 remembered browser(s)", line.detail)
+        assertEquals(setOf("someone-elses-browser"), store.trusted.keys)
     }
 
     @Test
@@ -994,6 +1068,529 @@ class AdminRouteTest {
         assertTrue(store.testerChanges.isEmpty())
     }
 
+    // ------------------------------------------------------------------ row 73: deletion
+
+    @Test
+    fun `row 73 - an admin deletes an account from the portal`() = testApplication {
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+
+        val response = app.deleteAccount(CUSTOMER_ID, "Kagua", "call", app.csrfToken())
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertEquals(listOf(CUSTOMER_ID), store.accountsDeleted)
+        val line = store.audits.single { it.action == "delete-account" }
+        assertEquals(CUSTOMER_ID, line.target)
+        val detail = line.detail.orEmpty()
+        assertTrue(detail, detail.contains("anonymised=true"))
+        assertTrue(detail, detail.contains("confirmed_by=call"))
+        assertTrue(detail, detail.contains("app=kagua"))
+        assertFalse("no number in the audit: $detail", detail.contains("254") || detail.contains("0700"))
+        assertFalse("no name in the audit: $detail", detail.contains("A Buyer"))
+        val body = response.bodyAsText()
+        assertTrue(body.contains("Deleted the Kagua account. Its assessments stay under a random ID."))
+        // The list read after the deletion shows the row without its number.
+        assertFalse(body, body.contains("+254700000000"))
+    }
+
+    @Test
+    fun `row 73 - deleting without a CSRF token does nothing`() = testApplication {
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+
+        val response = app.deleteAccount(CUSTOMER_ID, "Kagua", "call", csrf = null)
+
+        assertEquals(HttpStatusCode.Forbidden, response.status)
+        assertTrue(store.accountsDeleted.isEmpty())
+        assertTrue(store.audits.any { it.action == "csrf-rejected" })
+        assertFalse(store.audits.any { it.action == "delete-account" })
+    }
+
+    @Test
+    fun `row 73 - deleting without the app's name typed does nothing`() = testApplication {
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+
+        val response = app.deleteAccount(CUSTOMER_ID, "", "call", app.csrfToken())
+
+        assertEquals(HttpStatusCode.BadRequest, response.status)
+        val body = response.bodyAsText()
+        assertTrue(body, body.contains("Type Kagua to confirm. Nothing was deleted."))
+        assertTrue("the page again", body.contains("Delete this Kagua account"))
+        assertTrue(store.accountsDeleted.isEmpty())
+        assertFalse(store.audits.any { it.action == "delete-account" })
+    }
+
+    @Test
+    fun `row 73 - the wrong app's name is refused`() = testApplication {
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+
+        val response = app.deleteAccount(CUSTOMER_ID, "Fundi Bora", "call", app.csrfToken())
+
+        assertEquals(HttpStatusCode.BadRequest, response.status)
+        val body = response.bodyAsText()
+        assertTrue(body, body.contains("Type Kagua to confirm. Nothing was deleted."))
+        assertTrue("the page again", body.contains("Delete this Kagua account"))
+        assertTrue(store.accountsDeleted.isEmpty())
+        assertFalse(store.audits.any { it.action == "delete-account" })
+    }
+
+    @Test
+    fun `row 73 - the app's name passes in any capitals and with spaces at either end`() = testApplication {
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+        val csrf = app.csrfToken()
+
+        val kagua = app.deleteAccount(CUSTOMER_ID, "kagua", "call", csrf)
+        val fundi = app.deleteAccount(FUNDI_ID, " fundi bora ", "call", csrf)
+
+        assertEquals(HttpStatusCode.OK, kagua.status)
+        assertEquals(HttpStatusCode.OK, fundi.status)
+        assertEquals(listOf(CUSTOMER_ID, FUNDI_ID), store.accountsDeleted)
+    }
+
+    @Test
+    fun `row 73 - fundibora is refused`() = testApplication {
+        // The space inside the name is part of it; only spaces at either end are ignored.
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+        val csrf = app.csrfToken()
+
+        for (typed in listOf("fundibora", "fundi  bora")) {
+            val response = app.deleteAccount(FUNDI_ID, typed, "call", csrf)
+            assertEquals("for '$typed'", HttpStatusCode.BadRequest, response.status)
+            val body = response.bodyAsText()
+            assertTrue(body, body.contains("Type Fundi Bora to confirm. Nothing was deleted."))
+            assertTrue("the page again", body.contains("Delete this Fundi Bora account"))
+        }
+        assertTrue(store.accountsDeleted.isEmpty())
+        assertFalse(store.audits.any { it.action == "delete-account" })
+    }
+
+    @Test
+    fun `row 73 - the confirmation method is required`() = testApplication {
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+        val csrf = app.csrfToken()
+
+        val none = app.deleteAccount(CUSTOMER_ID, "Kagua", null, csrf)
+        val email = app.deleteAccount(CUSTOMER_ID, "Kagua", "email", csrf)
+
+        for (response in listOf(none, email)) {
+            assertEquals(HttpStatusCode.BadRequest, response.status)
+            assertTrue(response.bodyAsText().contains("Choose how the request was confirmed. Nothing was deleted."))
+        }
+        assertTrue(store.accountsDeleted.isEmpty())
+
+        app.deleteAccount(CUSTOMER_ID, "Kagua", "message", csrf)
+        app.deleteAccount(FUNDI_ID, "Fundi Bora", "internal", csrf)
+
+        val details = store.audits.filter { it.action == "delete-account" }.map { it.detail.orEmpty() }
+        assertEquals(2, details.size)
+        assertTrue(details[0], details[0].endsWith("confirmed_by=message"))
+        assertTrue(details[1], details[1].endsWith("confirmed_by=internal"))
+    }
+
+    @Test
+    fun `row 73 - an id that is not a uuid is answered as not found`() = testApplication {
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+
+        val csrf = app.csrfToken()
+        // "1-1-1-1-1" passes UUID.fromString but not PostgreSQL's cast; the fake, like the
+        // database, refuses it unless the route sends the canonical form.
+        for (id in listOf("not-a-uuid", "1-1-1-1-1")) {
+            val page = app.get("/admin/users/$id/delete")
+            val post = app.deleteAccount(id, "Kagua", "call", csrf)
+            for (response in listOf(page, post)) {
+                assertEquals("for $id", HttpStatusCode.NotFound, response.status)
+                assertTrue(response.bodyAsText().contains("That account could not be found."))
+            }
+        }
+        assertTrue(store.accountsDeleted.isEmpty())
+    }
+
+    @Test
+    fun `row 73 - an unknown account is answered as not found`() = testApplication {
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+        val unknown = "99999999-9999-9999-9999-999999999999"
+
+        val page = app.get("/admin/users/$unknown/delete")
+        val post = app.deleteAccount(unknown, "Kagua", "call", app.csrfToken())
+
+        assertEquals(HttpStatusCode.NotFound, page.status)
+        assertEquals(HttpStatusCode.NotFound, post.status)
+        assertTrue(store.accountsDeleted.isEmpty())
+    }
+
+    @Test
+    fun `row 73 - an already deleted account is reported, and the audit says so`() = testApplication {
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+
+        val page = app.get("/admin/users/$DELETED_ID/delete")
+        val post = app.deleteAccount(DELETED_ID, "Kagua", "call", app.csrfToken())
+
+        for (response in listOf(page, post)) {
+            assertEquals(HttpStatusCode.Conflict, response.status)
+            assertTrue(response.bodyAsText().contains("That account was already deleted. Nothing changed."))
+        }
+        val line = store.audits.single { it.action == "delete-account" }
+        assertTrue(line.detail.orEmpty(), line.detail.orEmpty().contains("anonymised=false"))
+    }
+
+    @Test
+    fun `row 73 - deleting a linked shop row deletes that row and not its Fundi Bora account`() = testApplication {
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+
+        val page = app.get("/admin/users/$SHOP_ID/delete").bodyAsText()
+        val post = app.deleteAccount(SHOP_ID, "Kagua", "call", app.csrfToken())
+
+        assertTrue(page, page.contains("The Fundi Bora account on this number is not deleted."))
+        assertEquals(listOf(SHOP_ID), store.accountsDeleted)
+        assertTrue(
+            post.bodyAsText().contains(
+                "Deleted the Kagua shop account. The Fundi Bora account on the same number was not changed.",
+            ),
+        )
+        val detail = store.audits.single { it.action == "delete-account" }.detail.orEmpty()
+        assertTrue(detail, detail.contains("shop=true"))
+    }
+
+    @Test
+    fun `row 73 - deleting a Fundi Bora account says its shop account goes too`() = testApplication {
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+
+        val page = app.get("/admin/users/$FUNDI_ID/delete").bodyAsText()
+        val post = app.deleteAccount(FUNDI_ID, "Fundi Bora", "call", app.csrfToken())
+
+        assertTrue(page, page.contains("Kagua shop account is deleted with it, and its tablet is signed out."))
+        assertTrue(page, page.contains("Delete this Fundi Bora account"))
+        // What anonymise_user clears for a Fundi Bora account beyond the profile (V43).
+        assertTrue(page, page.contains("Deleting also removes its ExpenseLog records"))
+        assertTrue(page, page.contains("and its studio names."))
+        val detail = store.audits.single { it.action == "delete-account" }.detail.orEmpty()
+        assertTrue(detail, detail.contains("app=fundi_bora"))
+        assertTrue(detail, detail.contains("linked_shop_deleted=true"))
+        assertTrue(
+            post.bodyAsText().contains(
+                "Deleted the Fundi Bora account, its ExpenseLog records, and its Kagua shop account. " +
+                    "Their assessments stay under a random ID.",
+            ),
+        )
+    }
+
+    @Test
+    fun `row 73 - a deleted account has no Delete link`() = testApplication {
+        val app = withAdmin(FakeAdminStore())
+        app.signIn()
+
+        val body = app.get("/admin/users").bodyAsText()
+
+        assertTrue(body, body.contains("/admin/users/$CUSTOMER_ID/delete"))
+        assertTrue(body, body.contains("/admin/users/$FUNDI_ID/delete"))
+        assertFalse(body, body.contains("/admin/users/$DELETED_ID/delete"))
+    }
+
+    @Test
+    fun `row 73 - the confirmation page names the app, the name and the number`() = testApplication {
+        val app = withAdmin(FakeAdminStore())
+        app.signIn()
+
+        val kagua = app.get("/admin/users/$CUSTOMER_ID/delete")
+        val shop = app.get("/admin/users/$SHOP_ID/delete").bodyAsText()
+
+        assertEquals(HttpStatusCode.OK, kagua.status)
+        val body = kagua.bodyAsText()
+        assertTrue(body, body.contains("Delete this Kagua account"))
+        assertTrue(body, body.contains("App: Kagua · Name: A Buyer · Number: +254700000000"))
+        assertTrue(body, body.contains("<strong>Kagua</strong>") && body.contains("to confirm:"))
+        // A shop has no number of its own; the page shows the Fundi Bora account's, as the list does.
+        assertTrue(shop, shop.contains("App: Kagua · Name: — · Number: +254711111111 (the Fundi Bora account"))
+        // No method is chosen in advance.
+        assertFalse(body, body.contains("checked"))
+    }
+
+    @Test
+    fun `row 73 - a number typed as 0712 is searched as +254712`() = testApplication {
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+
+        val body = app.get("/admin/users?q=0712%20345%20678").bodyAsText()
+
+        assertEquals("+254712345678", store.sawSearch)
+        // The box still shows what the admin typed.
+        assertTrue(body, body.contains("value=\"0712 345 678\""))
+        assertTrue(body, body.contains("full phone number, name or business"))
+    }
+
+    @Test
+    fun `row 73 - a phone-shaped search is audited without its digits`() = testApplication {
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+
+        for (typed in listOf("0712%20345%20678", "%2B254712345678", "0712", "(0712)-345.678")) {
+            app.get("/admin/users?q=$typed")
+        }
+
+        val details = store.audits.filter { it.action == "search-users" }.map { it.detail.orEmpty() }
+        assertEquals(4, details.size)
+        details.forEach { detail ->
+            assertEquals("searched by phone number", detail)
+            assertFalse(detail, detail.any { it.isDigit() })
+        }
+    }
+
+    @Test
+    fun `row 73 - a name search is audited as typed`() = testApplication {
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+
+        app.get("/admin/users?q=Wanjiru")
+        assertEquals("Wanjiru", store.sawSearch)
+        app.get("/admin/users?q=2020%20Furniture")
+
+        assertEquals("2020 Furniture", store.sawSearch)
+        assertEquals(
+            listOf("Wanjiru", "2020 Furniture"),
+            store.audits.filter { it.action == "search-users" }.map { it.detail },
+        )
+    }
+
+    @Test
+    fun `row 73 - phone-shaped is digits with an optional plus once separators are gone`() {
+        listOf("0712 345 678", "+254712345678", "0712", "(0712) 345-678", "0712.345.678", "0712\t345")
+            .forEach { assertTrue("'$it' is phone-shaped", com.qualityverifier.server.routes.isPhoneShaped(it)) }
+        listOf("Wanjiru", "2020 Furniture", "+", "", "()", "0712x", "++254712", "0712${Char(0xA0)}345")
+            .forEach { assertFalse("'$it' is not phone-shaped", com.qualityverifier.server.routes.isPhoneShaped(it)) }
+    }
+
+    // ------------------------------------------------------------------ row 89: ExpenseLog records
+
+    @Test
+    fun `row 89 - an admin deletes a user's ExpenseLog records`() = testApplication {
+        val store = FakeAdminStore()
+        val expenseLog = ExpenseLogWorld()
+        expenseLog.sending(FUNDI_ID)
+        val app = withAdmin(store, expenseLog = expenseLog)
+        app.signIn()
+
+        val page = app.get("/admin/users/$FUNDI_ID/delete-expenselog-records").bodyAsText()
+        val response = app.deleteExpenseLog(FUNDI_ID, "ExpenseLog", "message", app.csrfToken())
+
+        assertTrue(page, page.contains("The server holds 212 ExpenseLog payments and 14 daily counts for this account."))
+        assertEquals(HttpStatusCode.OK, response.status)
+        // Once, from the portal, with no app version (V46).
+        assertEquals(listOf<Int?>(null), expenseLog.records.deletionAppVersions)
+        assertEquals(FUNDI_ID to TrackerDeletion(2, 1, sendingWithdrawn = true), expenseLog.records.deletions.single())
+        val line = store.audits.single { it.action == "delete-expenselog-records" }
+        assertEquals(FUNDI_ID, line.target)
+        assertEquals("transactions=2; unread_days=1; sending_withdrawn=true; confirmed_by=message", line.detail)
+        val body = response.bodyAsText()
+        assertTrue(
+            body,
+            body.contains("Deleted 2 ExpenseLog payments and 1 daily count, and turned sending off. The account was not changed."),
+        )
+        // The account itself is untouched.
+        assertTrue(store.accountsDeleted.isEmpty())
+    }
+
+    @Test
+    fun `row 89 - without a CSRF token nothing is deleted`() = testApplication {
+        val store = FakeAdminStore()
+        val expenseLog = ExpenseLogWorld()
+        expenseLog.sending(FUNDI_ID)
+        val app = withAdmin(store, expenseLog = expenseLog)
+        app.signIn()
+
+        val response = app.deleteExpenseLog(FUNDI_ID, "ExpenseLog", "call", csrf = null)
+
+        assertEquals(HttpStatusCode.Forbidden, response.status)
+        assertTrue(expenseLog.records.deletions.isEmpty())
+        assertTrue(store.audits.any { it.action == "csrf-rejected" })
+        assertFalse(store.audits.any { it.action == "delete-expenselog-records" })
+    }
+
+    @Test
+    fun `row 89 - ExpenseLog typed in any capitals passes, and another word is refused`() = testApplication {
+        val store = FakeAdminStore()
+        val expenseLog = ExpenseLogWorld()
+        val app = withAdmin(store, expenseLog = expenseLog)
+        app.signIn()
+        val csrf = app.csrfToken()
+
+        for (typed in listOf("Fundi Bora", "expense log", "")) {
+            val refused = app.deleteExpenseLog(FUNDI_ID, typed, "call", csrf)
+            assertEquals("for '$typed'", HttpStatusCode.BadRequest, refused.status)
+            val body = refused.bodyAsText()
+            assertTrue(body, body.contains("Type ExpenseLog to confirm. Nothing was deleted."))
+            // Only the ExpenseLog page carries this; the Users list has the link's words too.
+            assertTrue("the page again", body.contains("The server holds"))
+        }
+        assertTrue(expenseLog.records.deletions.isEmpty())
+
+        val passed = app.deleteExpenseLog(FUNDI_ID, " expenselog ", "call", csrf)
+
+        assertEquals(HttpStatusCode.OK, passed.status)
+        assertEquals(1, expenseLog.records.deletions.size)
+    }
+
+    @Test
+    fun `row 89 - the confirmation method is required`() = testApplication {
+        val store = FakeAdminStore()
+        val expenseLog = ExpenseLogWorld()
+        val app = withAdmin(store, expenseLog = expenseLog)
+        app.signIn()
+        val csrf = app.csrfToken()
+
+        val none = app.deleteExpenseLog(FUNDI_ID, "ExpenseLog", null, csrf)
+        val email = app.deleteExpenseLog(FUNDI_ID, "ExpenseLog", "email", csrf)
+
+        for (response in listOf(none, email)) {
+            assertEquals(HttpStatusCode.BadRequest, response.status)
+            assertTrue(response.bodyAsText().contains("Choose how the request was confirmed. Nothing was deleted."))
+        }
+        assertTrue(expenseLog.records.deletions.isEmpty())
+        assertFalse(store.audits.any { it.action == "delete-expenselog-records" })
+
+        app.deleteExpenseLog(FUNDI_ID, "ExpenseLog", "internal", csrf)
+
+        val detail = store.audits.single { it.action == "delete-expenselog-records" }.detail.orEmpty()
+        assertTrue(detail, detail.endsWith("confirmed_by=internal"))
+    }
+
+    @Test
+    fun `row 89 - a Kagua row has no ExpenseLog link, and the route refuses it`() = testApplication {
+        val store = FakeAdminStore()
+        val expenseLog = ExpenseLogWorld()
+        val app = withAdmin(store, expenseLog = expenseLog)
+        app.signIn()
+        val csrf = app.csrfToken()
+
+        val list = app.get("/admin/users").bodyAsText()
+
+        assertTrue(list, list.contains("/admin/users/$FUNDI_ID/delete-expenselog-records"))
+        assertFalse(list, list.contains("/admin/users/$CUSTOMER_ID/delete-expenselog-records"))
+        assertFalse(list, list.contains("/admin/users/$SHOP_ID/delete-expenselog-records"))
+        for (id in listOf(CUSTOMER_ID, SHOP_ID)) {
+            val page = app.get("/admin/users/$id/delete-expenselog-records")
+            val post = app.deleteExpenseLog(id, "ExpenseLog", "call", csrf)
+            for (response in listOf(page, post)) {
+                assertEquals("for $id", HttpStatusCode.BadRequest, response.status)
+                assertTrue(response.bodyAsText().contains("ExpenseLog uses Fundi Bora accounts only. Nothing was deleted."))
+            }
+        }
+        assertTrue(expenseLog.records.deletions.isEmpty())
+    }
+
+    @Test
+    fun `row 89 - a deleted account's ExpenseLog records are not deleted again`() = testApplication {
+        val store = FakeAdminStore()
+        val expenseLog = ExpenseLogWorld()
+        val app = withAdmin(store, expenseLog = expenseLog)
+        app.signIn()
+        val csrf = app.csrfToken()
+        app.deleteAccount(FUNDI_ID, "Fundi Bora", "call", csrf)
+
+        val page = app.get("/admin/users/$FUNDI_ID/delete-expenselog-records")
+        val post = app.deleteExpenseLog(FUNDI_ID, "ExpenseLog", "call", csrf)
+
+        for (response in listOf(page, post)) {
+            assertEquals(HttpStatusCode.Conflict, response.status)
+            assertTrue(response.bodyAsText().contains("That account was deleted; its ExpenseLog records went with it."))
+        }
+        assertTrue(expenseLog.records.deletions.isEmpty())
+        assertFalse(app.get("/admin/users").bodyAsText().contains("/admin/users/$FUNDI_ID/delete-expenselog-records"))
+    }
+
+    @Test
+    fun `row 89 - the withdrawal leaves the phone unable to send until the person agrees again`() = testApplication {
+        val store = FakeAdminStore()
+        val expenseLog = ExpenseLogWorld()
+        expenseLog.sending(FUNDI_ID)
+        val gate = expenseLog.world.gate
+        val app = withAdmin(store, expenseLog = expenseLog)
+        app.signIn()
+
+        // Read once, so the consent check holds the answer in its cache. The clock does not
+        // move, so only the route's forget can make the next read see the withdrawal.
+        assertTrue(gate.trackerSendingInForce(FUNDI_ID))
+
+        app.deleteExpenseLog(FUNDI_ID, "ExpenseLog", "call", app.csrfToken())
+
+        assertFalse("the route must clear the cached answer", gate.trackerSendingInForce(FUNDI_ID))
+        // Nothing turns sending back on but a new agreement, which the app's own route records.
+        expenseLog.world.consents.agree(
+            FUNDI_ID,
+            Agreement(Audience.FUNDI, TrackerConsentText.VERSION, TermsLanguage.ENGLISH, "a".repeat(64), 4),
+            listOf(ConsentKind.TRACKER_SEND),
+        )
+        gate.forget(FUNDI_ID)
+        assertTrue(gate.trackerSendingInForce(FUNDI_ID))
+    }
+
+    @Test
+    fun `row 89 - a second deletion removes nothing and records zero counts`() = testApplication {
+        val store = FakeAdminStore()
+        val expenseLog = ExpenseLogWorld()
+        expenseLog.sending(FUNDI_ID)
+        val app = withAdmin(store, expenseLog = expenseLog)
+        app.signIn()
+        val csrf = app.csrfToken()
+
+        app.deleteExpenseLog(FUNDI_ID, "ExpenseLog", "call", csrf)
+        val again = app.deleteExpenseLog(FUNDI_ID, "ExpenseLog", "call", csrf)
+
+        assertEquals(HttpStatusCode.OK, again.status)
+        assertEquals(TrackerDeletion(0, 0, sendingWithdrawn = false), expenseLog.records.deletions[1].second)
+        // One withdrawal, not two.
+        assertEquals(
+            1,
+            expenseLog.world.consents.rows.count { it.kind == ConsentKind.TRACKER_SEND && it.action == ConsentAction.WITHDRAWN },
+        )
+        assertTrue(
+            again.bodyAsText().contains(
+                "Deleted 0 ExpenseLog payments and 0 daily counts. Sending was already off. The account was not changed.",
+            ),
+        )
+        assertEquals(
+            "transactions=0; unread_days=0; sending_withdrawn=false; confirmed_by=call",
+            store.audits.filter { it.action == "delete-expenselog-records" }[1].detail,
+        )
+    }
+
+    @Test
+    fun `row 89 - without ExpenseLog's store the portal offers no ExpenseLog action`() = testApplication {
+        // A server with no database has neither the store nor the consent check.
+        val app = withAdmin(FakeAdminStore())
+        app.signIn()
+
+        val list = app.get("/admin/users").bodyAsText()
+        val page = app.get("/admin/users/$FUNDI_ID/delete-expenselog-records")
+
+        assertFalse(list, list.contains("delete-expenselog-records"))
+        assertEquals(HttpStatusCode.NotFound, page.status)
+    }
+
     @Test
     fun `the assessment list can be filtered to evaluators`() = testApplication {
         val store = FakeAdminStore()
@@ -1297,12 +1894,16 @@ class AdminRouteTest {
         blobs: BlobStore = BlobStore(folder.newFolder()),
         feedback: FeedbackStore = FakeFeedback(),
         apiKeys: FakeApiKeyStore = FakeApiKeyStore(),
+        /** ExpenseLog's records and the terms, for row 89; production passes module's own. */
+        expenseLog: ExpenseLogWorld? = null,
     ): HttpClient {
         application {
             module(
                 version = "test",
                 database = null,
                 admin = Admin(store, blobs, feedback, apiKeys, FakeApiStore(), "a-signing-key-long-enough-to-be-real", secureCookie = false),
+                terms = expenseLog?.world?.terms,
+                tracker = expenseLog?.tracker,
             )
         }
         return createClient {
@@ -1329,6 +1930,68 @@ class AdminRouteTest {
         val csrf = csrfToken()
         submitForm("/admin/logout", parameters { append("csrf", csrf) })
     }
+
+    /**
+     * ExpenseLog's records and consents as row 89 needs them: the fake store, the terms world
+     * whose consent check it shares, and the bundle `module` takes.
+     */
+    private class ExpenseLogWorld {
+        val world = TermsWorld()
+        val records = FakeTrackerStore().also { it.consents = world.consents }
+        val tracker = Tracker(records, null)
+
+        /** [userId] agreed to read and send under the wording in force, with two payments and one daily count held. */
+        suspend fun sending(userId: String) {
+            world.consents.agree(
+                userId,
+                Agreement(Audience.FUNDI, TrackerConsentText.VERSION, TermsLanguage.ENGLISH, "a".repeat(64), 3),
+                listOf(ConsentKind.TRACKER_READ, ConsentKind.TRACKER_SEND),
+            )
+            listOf("SKA1B2C3D4", "SKA1B2C3D5").forEach { code ->
+                records.transactions[FakeTrackerStore.Key(userId, MobileMoneyNetwork.MPESA, code)] =
+                    TrackerTransactionRow(
+                        network = MobileMoneyNetwork.MPESA, code = code, direction = MpesaDirection.OUT,
+                        type = MpesaType.SEND, amountKes = BigDecimal("1500.00"), feeKes = null,
+                        balanceAfterKes = null, occurredAtMillis = 1_762_934_400_000, counterparty = null,
+                        counterpartyNameCode = null, counterpartyMaskedCode = null, parserVersion = 1,
+                        appVersion = 3,
+                    )
+            }
+            val day = LocalDate.of(2026, 12, 1)
+            records.unread[Triple(userId, MobileMoneyNetwork.MPESA, day)] =
+                TrackerUnreadDay(MobileMoneyNetwork.MPESA, day, unread = 2, parserVersion = 1, appVersion = 3)
+        }
+    }
+
+    /** Posts row 89's form. A null leaves that field out of the form. */
+    private suspend fun HttpClient.deleteExpenseLog(
+        id: String,
+        typed: String?,
+        confirmedBy: String?,
+        csrf: String?,
+    ) = submitForm(
+        "/admin/users/$id/delete-expenselog-records",
+        parameters {
+            csrf?.let { append("csrf", it) }
+            typed?.let { append("confirm", it) }
+            confirmedBy?.let { append("confirmed_by", it) }
+        },
+    )
+
+    /** Posts row 73's Delete form. A null leaves that field out of the form. */
+    private suspend fun HttpClient.deleteAccount(
+        id: String,
+        typed: String?,
+        confirmedBy: String?,
+        csrf: String?,
+    ) = submitForm(
+        "/admin/users/$id/delete",
+        parameters {
+            csrf?.let { append("csrf", it) }
+            typed?.let { append("confirm", it) }
+            confirmedBy?.let { append("confirmed_by", it) }
+        },
+    )
 
     private fun currentCode(): String =
         Totp.generate("12345678901234567890".toByteArray(), System.currentTimeMillis() / 1000 / 30)
@@ -1504,6 +2167,51 @@ class AdminRouteTest {
         var sawUsersAudience: Audience? = null
             private set
 
+        /** The search text the Users list handed the store last (row 73's number search). */
+        var sawSearch: String? = null
+            private set
+
+        /** Accounts deleted in this test, so a second deletion answers as anonymise_user does. */
+        private val deletedHere = mutableSetOf<String>()
+
+        /**
+         * The list as the database returns it. An account deleted in this test loses its
+         * number and name, as anonymise_user's would, and a shop loses its owner's number once
+         * the owner is deleted.
+         */
+        private fun rows(): List<UserRow> {
+            val customerGone = CUSTOMER_ID in deletedHere
+            val fundiGone = FUNDI_ID in deletedHere
+            return listOf(
+                UserRow(
+                    CUSTOMER_ID, "+254700000000".takeUnless { customerGone },
+                    "A Buyer".takeUnless { customerGone }, "individual", null,
+                    Instant.now(), 1, deleted = customerGone, isTester = false,
+                    audience = Audience.BUYER,
+                ),
+                // A closed account. anonymise_user nulls the phone, the name and the
+                // business but keeps the row, so the list has to render one.
+                UserRow(
+                    DELETED_ID, null, null, null, null,
+                    Instant.now(), 3, deleted = true, isTester = false,
+                    audience = Audience.BUYER,
+                ),
+                UserRow(
+                    FUNDI_ID, "+254711111111".takeUnless { fundiGone },
+                    "A Maker".takeUnless { fundiGone }, "individual", null,
+                    Instant.now(), 5, deleted = fundiGone, isTester = false,
+                    audience = Audience.FUNDI,
+                ),
+                // The Fundi Bora account's Kagua shop (V43, row 53): no number of its own.
+                UserRow(
+                    SHOP_ID, null, null, null, null,
+                    Instant.now(), 2, deleted = SHOP_ID in deletedHere || fundiGone,
+                    isTester = false, audience = Audience.BUYER, shopMode = true,
+                    shopOfUserId = FUNDI_ID, shopOfPhone = "+254711111111".takeUnless { fundiGone },
+                ),
+            )
+        }
+
         override suspend fun users(
             limit: Int,
             offset: Int,
@@ -1511,28 +2219,44 @@ class AdminRouteTest {
             audience: Audience?,
         ): Page<UserRow> {
             sawUsersAudience = audience
-            return Page(
-                listOf(
-                    UserRow(
-                        CUSTOMER_ID, "+254700000000", "A Buyer", "individual", null,
-                        Instant.now(), 1, deleted = false, isTester = false,
-                        audience = Audience.BUYER,
-                    ),
-                    // A closed account. anonymise_user nulls the phone, the name and the
-                    // business but keeps the row, so the list has to render one.
-                    UserRow(
-                        DELETED_ID, null, null, null, null,
-                        Instant.now(), 3, deleted = true, isTester = false,
-                        audience = Audience.BUYER,
-                    ),
-                    UserRow(
-                        FUNDI_ID, "+254711111111", "A Maker", "individual", null,
-                        Instant.now(), 5, deleted = false, isTester = false,
-                        audience = Audience.FUNDI,
-                    ),
-                ),
-                hasMore = false,
+            sawSearch = search
+            return Page(rows(), hasMore = false)
+        }
+
+        /** Every account id the portal asked to delete, in order (row 73). */
+        val accountsDeleted = mutableListOf<String>()
+
+        /**
+         * PostgreSQL refuses anything but a uuid in `?::uuid` with an error, which the portal
+         * would answer 500; so must the fake, or a route that skipped its id check would pass.
+         * The canonical form only: `UUID.fromString` accepts "1-1-1-1-1", which PostgreSQL
+         * refuses.
+         */
+        private fun requireCanonicalUuid(userId: String) =
+            require(Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").matches(userId)) {
+                "not a uuid PostgreSQL accepts: $userId"
+            }
+
+        override suspend fun account(userId: String): AccountForDeletion? {
+            requireCanonicalUuid(userId)
+            val user = rows().firstOrNull { it.id == userId } ?: return null
+            val isFundi = user.audience == Audience.FUNDI
+            return AccountForDeletion(
+                user = user,
+                hasLiveShop = isFundi && SHOP_ID !in deletedHere && !user.deleted,
+                expenseLogPayments = if (isFundi && !user.deleted) 212 else 0,
+                expenseLogDailyCounts = if (isFundi && !user.deleted) 14 else 0,
             )
+        }
+
+        override suspend fun deleteAccount(userId: String): AccountDeleted {
+            requireCanonicalUuid(userId)
+            accountsDeleted += userId
+            val before = account(userId)
+            val anonymised = before != null && !before.user.deleted
+            val shop = anonymised && before!!.hasLiveShop
+            if (anonymised) deletedHere += userId
+            return AccountDeleted(anonymised = anonymised, linkedShopDeleted = shop)
         }
 
         var sawSessionsAudience: Audience? = null
@@ -1593,6 +2317,8 @@ class AdminRouteTest {
         const val DELETED_ID = "44444444-5555-6666-7777-888888888888"
         /** A Fundi Bora account, so the app column has something to distinguish. */
         const val FUNDI_ID = "55555555-6666-7777-8888-999999999999"
+        /** [FUNDI_ID]'s Kagua shop account (V43, row 53), for row 73's deletions. */
+        const val SHOP_ID = "66666666-7777-8888-9999-aaaaaaaaaaaa"
         const val DEVICE_COOKIE_NAME = "kagua_admin_device"
 
         fun assistantTurn(text: String) =

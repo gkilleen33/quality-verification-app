@@ -110,6 +110,80 @@ required, and whether unattended-upgrades is enabled and when it last ran. It in
 nothing and never reboots; a failure in the check is printed and does not fail the deploy.
 What it reports waits for a maintenance window outside pilot hours, after a snapshot.
 
+**Backups as they are (15 December 2026).** The email above asked for a nightly `pg_dump` and
+daily EBS snapshots with 30-day retention. What exists: AWS snapshots the disk daily and keeps
+each snapshot 30 days (policy `policy-041ad0265c8515f16`). There is no nightly `pg_dump`.
+`tools/deploy.sh` writes a full dump to `/var/backups/kagua/` before every deploy. From v0.7.3, a
+daily timer (`kagua-prune-dumps.timer`, which `tools/deploy.sh` installs) removes each dump 2 to
+3 days after it is written. A manual snapshot of 5 November 2026 (`snap-06943cd8c8d008300`) is
+kept by no policy. After any restore, Nathan repeats the deletions on the record of deletions kept
+off the server, as the next section sets out; after a disk is lost, a deletion made since the
+last pull to that record cannot be repeated.
+
+## Restoring from a backup, and repeating deletions (v0.7.3, row 93)
+
+A restore of a disk snapshot or a pre-deploy dump brings back every account deleted after the
+backup was made, and every person's ExpenseLog records deleted after it; the audit lines of
+those deletions go too, since they are in the same database. So every restore, including one
+after a failed deploy, is followed by repeating the deletions from the record of deletions kept
+off the server.
+
+The record is a CSV with the header `account_id,app,deleted_at`: the account's internal id; its
+app, `kagua` or `fundi_bora` as `/api/v1/account-deletions` gives it, or `expenselog_records`
+for a deletion of ExpenseLog records alone (from `/api/v1/tracker-deletions`); and the time, as
+ISO-8601 in UTC. No name and no number. Both routes give `deleted_at` in epoch milliseconds, as
+every data API time is; the record needs it as ISO-8601 in UTC, to the second or with its
+fraction (1797400800000 is `2026-12-16T06:00:00Z`). The `COPY` in step 0 writes that form
+directly. Nothing fills the record yet: until a daily pull exists, it holds only what is pulled
+by hand. It is kept on Box, in the folder Nathan names, never on the server: a snapshot restore
+rolls back anything on the server's disk.
+
+0. **Bring the record up to date from the database being replaced**, while it still exists. The
+   data API may not answer (a deploy that failed before the restart still runs the old jar, and a
+   jar that died at startup answers nothing), so read the database itself, with this read-only
+   statement, over SSM with Nathan's approval, and add its lines to the record:
+
+   ```sql
+   COPY (
+       SELECT id::text, CASE audience WHEN 'fundi' THEN 'fundi_bora' ELSE 'kagua' END,
+              to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+         FROM users WHERE deleted_at IS NOT NULL
+       UNION ALL
+       SELECT user_id::text, 'expenselog_records',
+              to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+         FROM tracker_deletions
+        ORDER BY 3
+   ) TO STDOUT WITH (FORMAT csv);
+   ```
+
+   (`sudo -u postgres psql -X -d kagua -f <that file>`; it prints the lines, without the
+   header.) The
+   server's log also names each deletion by account id (`Account … marked deleted by its owner`,
+   `Portal delete of account …`, `PesaLog records deleted on request for …`,
+   `Portal delete of ExpenseLog records of account …`). After a disk is lost there is no
+   database to read: deletions since the last pull are lost from the record.
+1. **Stop the service:** `systemctl stop kagua`. After a disk-snapshot restore the instance
+   boots with kagua enabled, so stop it first thing, before anyone can sign in to an account the
+   snapshot brought back. Restore onto the same instance (`tools/reapply-deletions.sh` names
+   `i-06c19c68c05b8a0df`), or change the script's instance first.
+2. **Restore** the snapshot or the dump. Note when that backup was made, in UTC: for a
+   pre-deploy dump, the time the deploy printed beside it ("dump begun …Z", the server's clock),
+   never the time in its file name, which is the deploying Mac's local time; for a snapshot, its
+   start time in AWS.
+3. **Repeat the deletions:** `bash tools/reapply-deletions.sh <record.csv> <backup time>`, for
+   example `bash tools/reapply-deletions.sh deletions.csv 2026-12-16T06:00:00Z`. It checks every
+   line of the record, shows the SQL, asks, and sends one SSM command that runs, as `postgres`
+   and in one transaction, `anonymise_user` for every account on the record and
+   `delete_tracker_records` (V47) for every ExpenseLog deletion made in the backup's second or
+   later. It refuses unless kagua is stopped, and refuses if the restored database predates V47:
+   then apply the pending migrations first (`bash /opt/kagua/db/apply.sh`) and run it again.
+4. **Start the service:** `systemctl start kagua`.
+
+A repeated deletion is a new deletion in the database: `users.deleted_at` of an account deleted
+again is the time of the repeat, and each repeated ExpenseLog deletion writes a new
+`tracker_deletions` row and, where sending stood, a withdrawal of it, with no app version, as a
+portal deletion does. The record on Box keeps the original times.
+
 ## Done
 
 - **TLS, 1 Sep 2026.** `https://kagua.gradykilleen.me` → 184.72.223.202. Let's Encrypt cert

@@ -96,6 +96,7 @@ class FakeApiStore(
     private val trackerDeletions: List<ApiTrackerDeletion> = emptyList(),
     private val studioChanges: List<ApiPieceStudioChange> = emptyList(),
     private val studioDays: List<ApiStudioDay> = emptyList(),
+    private val accountDeletions: List<com.qualityverifier.server.api.ApiAccountDeletion> = emptyList(),
 ) : ApiStore {
     var lastLimit: Int? = null
         private set
@@ -208,6 +209,11 @@ class FakeApiStore(
         return trackerDeletions
     }
 
+    override suspend fun accountDeletions(limit: Int, offset: Int): List<com.qualityverifier.server.api.ApiAccountDeletion> {
+        lastLimit = limit
+        return accountDeletions
+    }
+
     override suspend fun photoExists(sha256: String): Boolean = sha256 in photos
 }
 
@@ -308,6 +314,8 @@ class RecordingAudit : com.qualityverifier.server.admin.AdminStore {
     override suspend fun revokeTrustedDevices(adminId: String) = no()
     override suspend fun setDisabled(adminId: String, disabled: Boolean) = no()
     override suspend fun setTester(userId: String, isTester: Boolean) = no()
+    override suspend fun account(userId: String) = no()
+    override suspend fun deleteAccount(userId: String) = no()
     override suspend fun admins() = no()
     override suspend fun activeAdminCount() = no()
     override suspend fun invites() = no()

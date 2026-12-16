@@ -65,6 +65,7 @@ class ApiRouteTest {
             "/api/v1/tracker-transactions",
             "/api/v1/tracker-unread-counts",
             "/api/v1/tracker-deletions",
+            "/api/v1/account-deletions",
             "/api/v1/photos/${"a".repeat(64)}",
         ).forEach { path ->
             assertEquals(path, HttpStatusCode.Unauthorized, app.get(path).status)
@@ -643,6 +644,48 @@ class ApiRouteTest {
             assertTrue(deletions.contains("\"transactions_deleted\":4"))
             assertEquals("/api/v1/tracker-deletions", admin.audits.last().target)
         }
+
+    @Test
+    fun `row 93 - deleted accounts are listed with their id, app and time, and no number or name`() = testApplication {
+        val keys = FakeApiKeyStore()
+        val admin = RecordingAudit()
+        val store = FakeApiStore(
+            accountDeletions = listOf(
+                com.qualityverifier.server.api.ApiAccountDeletion(
+                    "00000000-0000-4000-8000-0000000000b1", "fundi_bora", 1_765_800_000_000,
+                ),
+                com.qualityverifier.server.api.ApiAccountDeletion(
+                    "00000000-0000-4000-8000-0000000000c1", "kagua", 1_765_800_000_000,
+                ),
+            ),
+        )
+        val app = withApi(keys = keys, store = store, admin = admin)
+
+        val response = app.get("/api/v1/account-deletions?limit=10") { key(keys.anyKey()) }
+        val body = response.bodyAsText()
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertTrue(body, body.contains("\"account_id\":\"00000000-0000-4000-8000-0000000000b1\""))
+        assertTrue(body, body.contains("\"app\":\"fundi_bora\""))
+        assertTrue(body, body.contains("\"app\":\"kagua\""))
+        assertTrue(body, body.contains("\"deleted_at\":1765800000000"))
+        assertTrue(body, body.contains("\"has_more\":false"))
+        assertEquals(11, store.lastLimit)
+        assertEquals("/api/v1/account-deletions", admin.audits.last().target)
+        // Nothing that could name a person: the item carries exactly three fields.
+        val item = kotlinx.serialization.json.Json.parseToJsonElement(body)
+            .let { it as kotlinx.serialization.json.JsonObject }["items"]
+            .let { it as kotlinx.serialization.json.JsonArray }[0] as kotlinx.serialization.json.JsonObject
+        assertEquals(setOf("account_id", "app", "deleted_at"), item.keys)
+    }
+
+    @Test
+    fun `row 93 - a deleted account's app is named as the portal's audit line names it`() {
+        assertEquals("kagua", com.qualityverifier.server.api.deletionApp(com.qualityverifier.domain.Audience.BUYER))
+        assertEquals("fundi_bora", com.qualityverifier.server.api.deletionApp(com.qualityverifier.domain.Audience.FUNDI))
+        assertEquals("kagua", com.qualityverifier.server.api.deletionApp("buyer"))
+        assertEquals("fundi_bora", com.qualityverifier.server.api.deletionApp("fundi"))
+    }
 
     private fun io.ktor.client.request.HttpRequestBuilder.key(secret: String) {
         header("X-API-Key", secret)

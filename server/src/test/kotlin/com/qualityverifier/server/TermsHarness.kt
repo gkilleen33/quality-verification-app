@@ -85,6 +85,21 @@ class FakeConsentStore : ConsentStore {
         rows += Row(userId, kind, ConsentAction.WITHDRAWN, null)
         return true
     }
+
+    /** PostgresConsentStore.agreeTrackerTerms's rules (row 96), in its order. */
+    override suspend fun agreeTrackerTerms(userId: String, agreement: Agreement): List<ConsentKind> {
+        fun newest(kind: ConsentKind) = rows.lastOrNull { it.userId == userId && it.kind == kind }?.action
+        val recorded = ConsentKind.TRACKER_TERMS_SCREEN.toMutableList()
+        if (newest(ConsentKind.TRACKER_READ) != ConsentAction.WITHDRAWN) recorded += ConsentKind.TRACKER_READ
+        recorded.forEach { rows += Row(userId, it, ConsentAction.AGREED, agreement) }
+        if (newest(ConsentKind.TRACKER_SEND) != ConsentAction.WITHDRAWN &&
+            newest(ConsentKind.TRACKER_READ) == ConsentAction.AGREED
+        ) {
+            rows += Row(userId, ConsentKind.TRACKER_SEND, ConsentAction.AGREED, agreement)
+            recorded += ConsentKind.TRACKER_SEND
+        }
+        return recorded
+    }
 }
 
 /** Everything the terms tests share: accounts, the text, the settings, the gate. */

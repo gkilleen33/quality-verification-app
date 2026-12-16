@@ -10,6 +10,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -21,6 +23,7 @@ import com.qualityverifier.domain.UpdatePrompt
 import com.qualityverifier.text.TrackerLabels
 import com.qualityverifier.text.UpdateLabels
 import com.qualityverifier.tracker.APP_NAME
+import com.qualityverifier.tracker.data.QuestionAnswers
 import com.qualityverifier.tracker.listen.ListenerAccess
 import com.qualityverifier.tracker.trackerContainer
 import com.qualityverifier.tracker.ui.access.AccessScreen
@@ -101,37 +104,71 @@ fun TrackerNav() {
     }
 
     // Opening on home with a stored "agreed": ask again, and open the terms screen if PesaLog's
-    // terms changed since. Otherwise the sending question, if it is to be asked again (row 86).
-    // Offline, neither: the next opening that reaches the server asks. Once per opening, not
-    // again when the phone turns: the screen it opened is restored, and a fresh copy would drop
-    // a yes still on its way to the server.
+    // terms changed since. Otherwise, while the server's answers are owed since the terms, take
+    // them (row 98); then the sending question, if it is to be asked again (row 86); then
+    // notification access, if answers just taken leave reading on and access off (AtOpening).
+    // Offline, none of these: the next opening that reaches the server does them. Once per
+    // opening, not again when the phone turns: the screen it opened is restored, and a fresh copy
+    // would drop a yes still on its way to the server.
     var openingChecked by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (start != Routes.HOME || openingChecked) return@LaunchedEffect
-        when {
-            container.terms.status()?.required == true ->
-                navController.navigate(Routes.TERMS) { popUpTo(0) { inclusive = true } }
-            runCatching { container.repository.asksSendingAgain() }.getOrDefault(false) ->
+        val next = AtOpening.next(
+            termsRequired = container.terms.status()?.required == true,
+            repository = container.repository,
+            accessEnabled = { ListenerAccess.isEnabled(context) },
+        )
+        when (next) {
+            AtOpening.TERMS -> navController.navigate(Routes.TERMS) { popUpTo(0) { inclusive = true } }
+            AtOpening.SEND_QUESTION_AGAIN ->
                 navController.navigate(Routes.consent(Question.SEND, again = true)) { popUpTo(0) { inclusive = true } }
+            // Only from Home: the person may have signed out, or opened another screen, while the
+            // answers were read, and access is not worth taking them away from it.
+            AtOpening.ACCESS -> if (navController.currentDestination?.route == Routes.HOME) {
+                navController.navigate(Routes.access()) { popUpTo(0) { inclusive = true } }
+            }
+            AtOpening.HOME -> Unit
         }
         openingChecked = true
     }
 
     /**
-     * After PesaLog's terms: the answers this account already gave on another phone are taken
-     * from the server (only now, so nothing is read here before the terms are agreed here);
-     * then the first question if reading is off, the sending question if it is to be asked
-     * again (row 86), access if it is off, else home. A new terms version leaves sending as it
-     * was: the upload refused meanwhile was a "later", not a no.
+     * After ExpenseLog's terms: the server has recorded reading and sending with them, unless
+     * the person turned either off (row 96), and the phone takes its answers (only now, so
+     * nothing is read here before the terms are agreed here). Then access if it is off, else
+     * home (AfterTerms). The reading question shows only when the server says reading is not
+     * agreed. Answers that cannot be read are asked for again, and never make the reading
+     * question show by themselves. Still unread after the last try, they stay owed, and the
+     * next opening takes them (row 98).
      */
     fun afterTerms() {
         scope.launch {
-            val answers = runCatching { container.repository.adoptServerAnswers() }.getOrNull()
-            val next = when {
-                !container.repository.switches.value.reading -> Routes.consent(Question.READ)
-                container.repository.asksSendingAgain(answers) -> Routes.consent(Question.SEND, again = true)
-                !ListenerAccess.isEnabled(context) -> Routes.access()
-                else -> Routes.HOME
+            var answers: QuestionAnswers? = null
+            for (attempt in 1..ANSWER_TRIES) {
+                answers = try {
+                    container.repository.adoptServerAnswers()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+                if (answers != null) break
+                if (attempt < ANSWER_TRIES) delay(attempt * ANSWER_RETRY_MILLIS)
+            }
+            // Signed out, or gone elsewhere, while the answers were read: nothing to move on from.
+            if (navController.currentDestination?.route != Routes.TERMS) return@launch
+            val next = when (
+                AfterTerms.next(
+                    answers = answers,
+                    switches = container.repository.switches.value,
+                    asksSendingAgain = container.repository.asksSendingAgain(answers),
+                    accessEnabled = ListenerAccess.isEnabled(context),
+                )
+            ) {
+                AfterTerms.READ_QUESTION -> Routes.consent(Question.READ)
+                AfterTerms.SEND_QUESTION_AGAIN -> Routes.consent(Question.SEND, again = true)
+                AfterTerms.ACCESS -> Routes.access()
+                AfterTerms.HOME -> Routes.HOME
             }
             navController.navigate(next) { popUpTo(0) { inclusive = true } }
         }
@@ -250,6 +287,14 @@ fun TrackerNav() {
         }
     }
 }
+
+/**
+ * How many times the step after the terms reads the server's answers, and the wait before the
+ * second try, doubled before the third (row 96). The terms were agreed a moment ago, so the
+ * server is usually there; this rides out one dropped request.
+ */
+private const val ANSWER_TRIES = 3
+private const val ANSWER_RETRY_MILLIS = 1_500L
 
 /** Back, or to [fallback] when there is nothing to go back to. */
 private fun NavHostController.popBack(fallback: String) {

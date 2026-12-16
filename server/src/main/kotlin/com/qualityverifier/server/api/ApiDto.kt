@@ -1,5 +1,6 @@
 package com.qualityverifier.server.api
 
+import com.qualityverifier.domain.Audience
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
@@ -606,6 +607,36 @@ data class ApiTrackerDeletion(
     @SerialName("unread_days_deleted") val unreadDaysDeleted: Int,
     @SerialName("app_version") val appVersion: Int?,
 )
+
+/**
+ * One deleted account, for the record of deletions kept off the server (row 93): what a restore
+ * from a backup must repeat. Its id, its app and when it was deleted; never a number or a name,
+ * which the account no longer has and the record must not keep.
+ */
+@Serializable
+data class ApiAccountDeletion(
+    @SerialName("account_id") val accountId: String,
+    /**
+     * `kagua` or `fundi_bora`, as the portal's delete-account audit line names it. A Fundi Bora
+     * account's Kagua shop account (V43) is `kagua`; deleting its Fundi Bora account deletes it too.
+     */
+    val app: String,
+    @SerialName("deleted_at") val deletedAt: Long,
+)
+
+/**
+ * An account's app as the record of deletions names it (row 93), and as the portal's
+ * delete-account audit line does (row 73): `kagua` or `fundi_bora`. One mapping, so the record,
+ * the data API and the audit trail cannot name one app two ways.
+ */
+fun deletionApp(audience: Audience): String = when (audience) {
+    Audience.BUYER -> "kagua"
+    Audience.FUNDI -> "fundi_bora"
+}
+
+/** [deletionApp] for an audience id read from the database; an id no build knows is kept as it is. */
+internal fun deletionApp(audienceId: String): String =
+    Audience.fromId(audienceId)?.let(::deletionApp) ?: audienceId
 
 @Serializable
 data class ApiError(val error: String, val detail: String? = null)

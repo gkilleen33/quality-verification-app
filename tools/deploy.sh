@@ -3,8 +3,10 @@
 # applied, uploads them and the release's jar, rehearses the migrations against the live
 # database in a transaction that rolls back, asks, snapshots the database and the running
 # jar, applies the migrations, sets each app's latest version and marks the prompt cache
-# out of date, installs the jar it uploaded, and checks the result. It ends with a read-only
-# package security check, which reports and changes nothing.
+# out of date, installs the jar it uploaded, and checks the result. After the check it
+# installs the daily removal of pre-deploy dumps older than 2 days (kagua-prune-dumps.timer,
+# release scope row 92), from the release's own unit files. It ends with a read-only package
+# security check, which reports and changes nothing.
 #
 # The latest versions come from the release's build.gradle.kts files (tools/app-versions.sh),
 # so phones on an older release are told to update without anyone editing the server by
@@ -59,6 +61,11 @@ finish() {
     echo >&2
     echo "deploy: stopped. Completed: $DONE." >&2
     case "$DONE" in
+        *", checked")
+            # Only a step after the check was stopped (the dump removal timer, or the package
+            # check): the release is installed and answered its health check.
+            echo "  The deploy itself finished and passed its check; only a later step was stopped." >&2
+            echo "  The next deploy installs the dump removal timer again." >&2 ;;
         *"install started"*)
             echo "  The install step started: the app versions file may be replaced, the prompt cache" >&2
             echo "  marked out of date, and the jar replaced." >&2
@@ -74,6 +81,23 @@ finish() {
             echo "  Or go back:           restore $BACKUPS/pre-deploy-$RUN_ID.dump and $BACKUPS/kagua-pre-deploy-$RUN_ID.jar" >&2 ;;
         *"snapshot taken"*)
             echo "  Nothing was applied. The snapshot is $BACKUPS/pre-deploy-$RUN_ID.dump." >&2 ;;
+    esac
+    # Row 92: the dump named above does not wait for a restore planned for next week.
+    case "$DONE" in
+        *", checked") ;;
+        *"snapshot taken"*)
+            echo "  Where kagua-prune-dumps.timer is installed, it deletes that dump 2 to 3 days from now." >&2 ;;
+    esac
+    # Row 93: a database restored from the dump has lost every deletion made since it was taken.
+    # The dump's file name is this Mac's local time; the reapply step needs UTC, taken just
+    # before the dump began, which errs towards repeating a deletion rather than missing one.
+    case "$DONE" in
+        *", checked") ;;
+        *"migrations applied"*)
+            echo "  If you restore the database, first export the record of deletions from it" >&2
+            echo "  (docs/phase-2-backend.md, \"Restoring from a backup\", step 0), then systemctl stop kagua," >&2
+            echo "  restore, bash tools/reapply-deletions.sh <record.csv> ${DUMP_UTC:-<dump time in UTC>}," >&2
+            echo "  and systemctl start kagua." >&2 ;;
     esac
 }
 trap finish EXIT
@@ -290,6 +314,13 @@ SH
     grep -q 'rehearsal passed' <<<"$REHEARSAL" || { echo "deploy: the rehearsal did not finish; stopping" >&2; exit 1; }
 fi
 
+# Row 92: the daily removal of old pre-deploy dumps, from the release's own unit files. A
+# release older than v0.7.3 has none, and the step is skipped.
+PRUNE_UNITS="kagua-prune-dumps.service kagua-prune-dumps.timer"
+for u in $PRUNE_UNITS; do
+    if ! git -C "$ROOT" cat-file -e "$SHA:server/deploy/systemd/$u" 2>/dev/null; then PRUNE_UNITS=""; fi
+done
+
 echo
 echo "Ready to change the server:"
 echo "  - snapshot the database and the running jar to $BACKUPS/"
@@ -297,20 +328,28 @@ echo "  - snapshot the database and the running jar to $BACKUPS/"
 echo "  - set the latest versions in $APP_VERSIONS_CONF: Kagua $LATEST_KAGUA, Fundi Bora $LATEST_FUNDI, PesaLog $LATEST_TRACKER (minimums unchanged)"
 echo "  - mark the prompt cache ($PROMPT_CACHE) out of date, so the next assessment fetches the prompts on main"
 echo "  - install $RELEASE (${SHA:0:7}) and restart the service"
+[ -n "$PRUNE_UNITS" ] && echo "  - after the check: install and start kagua-prune-dumps.timer, which deletes $BACKUPS/pre-deploy-*.dump older than 2 days, daily"
 read -r -p "Go ahead? [y/N] " answer </dev/tty
 [ "$answer" = y ] || { echo "Nothing changed on the server."; exit 0; }
 
 echo "== snapshot"
-remote "snapshot" <<SH
+# The dump's start, on the server's clock and in UTC (row 93): what a restore from it gives the
+# reapply step, which compares it with times the server wrote. Printed on the box just before
+# pg_dump starts, and read back from the step's output.
+SNAPSHOT=$(remote "snapshot" <<SH
 set -e
 install -d -m 0700 -o postgres -g postgres $BACKUPS
 df -h $BACKUPS | tail -1
+echo "dump begun \$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 sudo -u postgres pg_dump -Fc -f $BACKUPS/pre-deploy-$RUN_ID.dump kagua
 cp /opt/kagua/kagua.jar $BACKUPS/kagua-pre-deploy-$RUN_ID.jar
 ls -lh $BACKUPS/pre-deploy-$RUN_ID.dump $BACKUPS/kagua-pre-deploy-$RUN_ID.jar
 # The app versions this deploy replaces, if the server has any yet.
 if [ -f $APP_VERSIONS_CONF ]; then cp $APP_VERSIONS_CONF $BACKUPS/app-versions-pre-deploy-$RUN_ID.conf; fi
 SH
+)
+echo "$SNAPSHOT"
+DUMP_UTC=$(sed -n 's/^dump begun //p' <<<"$SNAPSHOT")
 DONE="snapshot taken"
 
 if [ -n "$PENDING" ]; then
@@ -384,7 +423,50 @@ rm -rf $STAGE
 SH
 DONE="$DONE, checked"
 echo "Deployed $RELEASE (${SHA:0:7})."
-echo "Backups: $BACKUPS/pre-deploy-$RUN_ID.dump and $BACKUPS/kagua-pre-deploy-$RUN_ID.jar"
+echo "Backups: $BACKUPS/pre-deploy-$RUN_ID.dump (begun $DUMP_UTC) and $BACKUPS/kagua-pre-deploy-$RUN_ID.jar"
+
+# Row 92: install the daily removal of old pre-deploy dumps (server/deploy/systemd/), here,
+# after the check, so nothing in it can stand between the dump and the migrations or hold up
+# the new jar. Safe on every deploy: the same files are installed again, daemon-reload reads
+# them, and enabling a timer already enabled and running changes nothing. The first deploy
+# installs and starts it; its first run is at the server's next midnight, within 30 minutes,
+# and removes every dump then older than 2 days. This step lists those already past 2 days.
+# This deploy's dump is never among them. Each later deploy re-enables the timer if someone
+# stopped it. A failure is printed and does not fail the deploy, which has finished; the next
+# deploy tries again.
+prune_timer_script() {
+    local u b64
+    echo "set -e"
+    echo "mkdir -p $STAGE"
+    # Every file decoded before any is installed, so a file that cannot be read leaves both
+    # installed units as they were.
+    for u in $PRUNE_UNITS; do
+        b64=$(git -C "$ROOT" show "$SHA:server/deploy/systemd/$u" | base64 | tr -d '\n')
+        if [ -z "$b64" ]; then
+            echo "rm -rf $STAGE; echo 'deploy: could not read $u from $RELEASE' >&2; exit 1"
+            return
+        fi
+        echo "echo '$b64' | base64 -d > $STAGE/$u"
+    done
+    for u in $PRUNE_UNITS; do
+        echo "install -m 0644 -o root -g root $STAGE/$u /etc/systemd/system/$u"
+    done
+    echo "rm -rf $STAGE"
+    echo "systemctl daemon-reload"
+    echo "systemctl enable --now kagua-prune-dumps.timer"
+    echo "systemctl list-timers kagua-prune-dumps.timer --no-pager"
+    echo "echo 'Dumps already older than 2 days (the next run removes these, and any that pass 2 days before it):'"
+    echo "find $BACKUPS -maxdepth 1 -type f -name 'pre-deploy-*.dump' -mmin +2880 -printf '  %f\\n'"
+}
+if [ -n "$PRUNE_UNITS" ]; then
+    echo
+    echo "== dump removal timer"
+    # remote exits on failure; as the last part of a pipeline it runs in a subshell, so that
+    # exit ends only this step, as for the package check below.
+    if ! prune_timer_script | remote "install dump removal timer"; then
+        echo "deploy: kagua-prune-dumps.timer was not installed; the deploy itself finished. The next deploy tries again." >&2
+    fi
+fi
 
 # The package security check (SSCS asked for one at every deploy, 9 November 2026).
 # unattended-upgrades installs security updates on its own; this confirms it still runs

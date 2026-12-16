@@ -45,6 +45,23 @@ class TermsViewModel(
     private val api: TermsApi,
     /** Reads a file bundled in the APK by its path under `terms/`, or null if absent. */
     private val bundled: (path: String) -> ByteArray?,
+    /**
+     * Sends any withdrawal made on this phone while offline, before the agreement (row 96):
+     * accepting the terms records reading and sending unless the server's newest row for each
+     * is a withdrawal, so the server must hear of a switch turned off here first.
+     */
+    private val beforeAgreeing: suspend () -> Unit = {},
+    /**
+     * Records that the server's answers are owed (row 98): just before the agreement is sent, or
+     * when the server says the terms are already agreed. The step after the terms takes them; if
+     * it cannot, an opening does.
+     *
+     * Before the agreement is sent rather than after its answer, so a screen closed while the
+     * answer is on its way, which cancels this model's work, cannot lose it once the server has
+     * recorded the agreement. Owing answers for an agreement that then fails does no harm: an
+     * opening takes nothing while the terms are still to agree, since the terms come first.
+     */
+    private val owesAnswers: () -> Unit = {},
 ) : ViewModel() {
 
     private val _load = MutableStateFlow<TermsLoad>(TermsLoad.Loading)
@@ -82,6 +99,7 @@ class TermsViewModel(
             }
             info = status
             if (!status.required) {
+                owesAnswers()
                 _done.value = true
                 return@launch
             }
@@ -133,9 +151,15 @@ class TermsViewModel(
         _busy.value = true
         viewModelScope.launch {
             _message.value = null
+            var agreed = false
             try {
+                beforeAgreeing()
+                owesAnswers()
                 when (api.agree(ready.version, ready.language, ready.sha256)) {
-                    AgreeOutcome.Agreed -> _done.value = true
+                    AgreeOutcome.Agreed -> {
+                        agreed = true
+                        _done.value = true
+                    }
                     AgreeOutcome.TextChanged -> {
                         _message.value = labels.textChanged
                         reload(ready.language)
@@ -144,7 +168,10 @@ class TermsViewModel(
                     AgreeOutcome.Failed -> _message.value = labels.sendFailed
                 }
             } finally {
-                _busy.value = false
+                // Agreed: the button stays busy until ExpenseLog moves on, which first reads the
+                // server's answers, trying again if it must (row 96), so the agreement is not
+                // sent twice from a screen that looks ready.
+                if (!agreed) _busy.value = false
             }
         }
     }
@@ -157,6 +184,8 @@ class TermsViewModel(
                 TermsViewModel(
                     api = container.terms,
                     bundled = { path -> runCatching { assets.open(path).use { it.readBytes() } }.getOrNull() },
+                    beforeAgreeing = { container.repository.sendWithdrawals() },
+                    owesAnswers = container.repository::oweAnswers,
                 )
             }
         }

@@ -136,12 +136,18 @@ class TrackerRepository(
 
     // ---- the two questions
 
+    // Each of the four below is the person turning a switch, which also ends any answers owed
+    // since the terms (row 98): their own choice is newer than anything the server holds.
+
     /** Agrees to reading, and reads from [at], the moment the person said yes. */
     suspend fun agreeToReading(at: Long): ConsentOutcome {
         // A withdrawal made offline goes first, so the server's newest row is this agreement.
         flushWithdrawals()
         val outcome = api.agree(TrackerPreference.READ)
-        if (outcome == ConsentOutcome.Agreed) prefs.startReading(at)
+        if (outcome == ConsentOutcome.Agreed) {
+            prefs.startReading(at)
+            prefs.answersOwed = false
+        }
         return outcome
     }
 
@@ -150,19 +156,24 @@ class TrackerRepository(
         if (!prefs.switches.value.reading) return ConsentOutcome.Failed
         flushWithdrawals()
         val outcome = api.agree(TrackerPreference.SEND)
-        if (outcome == ConsentOutcome.Agreed) prefs.startSending()
+        if (outcome == ConsentOutcome.Agreed) {
+            prefs.startSending()
+            prefs.answersOwed = false
+        }
         return outcome
     }
 
     /** Stops reading and sending on this phone at once; the server hears when it can. */
     suspend fun stopReading() {
         prefs.stopReading()
+        prefs.answersOwed = false
         flushWithdrawals()
     }
 
     /** Stops sending on this phone at once; the server hears when it can. */
     suspend fun stopSending() {
         prefs.stopSending()
+        prefs.answersOwed = false
         flushWithdrawals()
     }
 
@@ -171,12 +182,56 @@ class TrackerRepository(
      * what this account already agreed to elsewhere, so the questions are not asked again.
      * Reading counts only messages that arrive from now on, here, since nothing older was
      * agreed to on this phone.
+     *
+     * Never turns on a switch the person turned off here while the server could not hear it
+     * (row 96): the withdrawal still waiting to be sent is the newer answer, and turning the
+     * switch on would also forget it (startReading and startSending clear it). Stopping reading
+     * withdraws sending too, so a reading withdrawal still waiting keeps both off.
+     *
+     * Answers read end any answers owed since the terms (row 98), whatever they turned on.
+     * Answers not read leave them owed, and change nothing. Answers owed when the read began, and
+     * no longer owed, or owed afresh, when it ends are not taken, and null is returned: while they
+     * were on their way the person turned a switch, deleted their records, or signed out (and
+     * perhaps another account signed in), and that is newer. Without this, a slow read at an
+     * opening could turn reading back on just after the person turned it off and the server
+     * recorded it, or apply one account's answers to the next.
      */
     suspend fun adoptServerAnswers(): QuestionAnswers? {
+        val turn = prefs.answersOwedTurn.takeIf { prefs.answersOwed }
         val answers = api.answers() ?: return null
-        if (answers.readAgreed && !prefs.switches.value.reading) prefs.startReading(now())
-        if (answers.sendAgreed && prefs.switches.value.reading && !prefs.sending) prefs.startSending()
+        if (turn != null && (!prefs.answersOwed || prefs.answersOwedTurn != turn)) return null
+        val pending = prefs.pendingWithdrawals
+        if (answers.readAgreed && !prefs.switches.value.reading && TrackerPreference.READ !in pending) {
+            prefs.startReading(now())
+        }
+        if (answers.sendAgreed && prefs.switches.value.reading && !prefs.sending &&
+            TrackerPreference.SEND !in pending && TrackerPreference.READ !in pending
+        ) {
+            prefs.startSending()
+        }
+        prefs.answersOwed = false
         return answers
+    }
+
+    /**
+     * Whether the server's answers are still to be taken (row 98). Accepting ExpenseLog's terms
+     * records reading and sending on the server (row 96), and the step after the terms takes
+     * them; when it cannot, for example with no signal, each opening that starts on Home takes
+     * them instead (AtOpening).
+     */
+    val answersOwed: Boolean get() = prefs.answersOwed
+
+    /** The server holds the person's agreement to ExpenseLog's terms, so its answers are owed. */
+    fun oweAnswers() {
+        prefs.answersOwed = true
+    }
+
+    /**
+     * Signing out ends answers owed. Whoever signs in next passes the terms screen again, which
+     * owes them again (TermsViewModel).
+     */
+    fun signedOut() {
+        prefs.answersOwed = false
     }
 
     /**
@@ -281,15 +336,24 @@ class TrackerRepository(
      * Deletes every record PesaLog sent from this account on the server (terms section 8).
      * The server withdraws sending in the same step, so sending stops here too, with nothing
      * more to tell it. The rows on this phone stay, marked as sent, so turning sending on
-     * again later does not send them back.
+     * again later does not send them back. It turns sending off as the person's own choice, so
+     * it also ends any answers owed since the terms (row 98).
      */
     suspend fun deleteFromServer(): DeleteOutcome = pushing.withLock {
         val outcome = api.deleteRecords()
-        if (outcome is DeleteOutcome.Deleted) prefs.stopSending(record = false)
+        if (outcome is DeleteOutcome.Deleted) {
+            prefs.stopSending(record = false)
+            prefs.answersOwed = false
+        }
         outcome
     }
 
-    /** Sends any withdrawal the server has not recorded yet; at sign-out, before the tokens go. */
+    /**
+     * Sends any withdrawal the server has not recorded yet: at sign-out, before the tokens go;
+     * and before ExpenseLog's terms are agreed (row 96), as [agreeToReading] does before its
+     * agreement, since accepting the terms records reading and sending unless the server's
+     * newest row for each is a withdrawal.
+     */
     suspend fun sendWithdrawals() = flushWithdrawals()
 
     /** Sends the withdrawals made on this phone that the server has not recorded. */

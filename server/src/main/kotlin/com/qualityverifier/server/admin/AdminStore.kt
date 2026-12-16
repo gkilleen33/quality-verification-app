@@ -91,6 +91,34 @@ data class UserRow(
     val shopOfPhone: String? = null,
 )
 
+/**
+ * One account as the portal's two Delete pages need it (rows 73 and 89): the row the Users
+ * list shows, plus what a deletion would take with it.
+ */
+data class AccountForDeletion(
+    val user: UserRow,
+    /**
+     * A Fundi Bora account's Kagua shop account (V43, row 53) that is not anonymised yet.
+     * anonymise_user deletes it with the account, so the page has to say so first.
+     */
+    val hasLiveShop: Boolean,
+    /**
+     * ExpenseLog's payments and daily counts the server holds for the account (V33). Read
+     * for every account, and always zero for a Kagua one: ExpenseLog signs in with Fundi
+     * Bora accounts only.
+     */
+    val expenseLogPayments: Int,
+    val expenseLogDailyCounts: Int,
+)
+
+/** What [AdminStore.deleteAccount] did. */
+data class AccountDeleted(
+    /** anonymise_user's own answer: false when the account was already anonymised. */
+    val anonymised: Boolean,
+    /** A linked Kagua shop account not yet anonymised went with it (V43). */
+    val linkedShopDeleted: Boolean,
+)
+
 data class AuditRow(
     val adminEmail: String,
     val action: String,
@@ -242,6 +270,23 @@ interface AdminStore {
      * unfixable. Returns false when there is no such live account.
      */
     suspend fun setTester(userId: String, isTester: Boolean): Boolean
+
+    /**
+     * One account for a Delete page (rows 73 and 89), deleted or not. Null when no account
+     * has this id.
+     */
+    suspend fun account(userId: String): AccountForDeletion?
+
+    /**
+     * Deletes an account from the portal (row 73), by the same database function the app's
+     * own "Delete my account" runs.
+     *
+     * Not AuthStore.markAccountDeleted, which serves the phone and discards the function's
+     * answer: the portal needs it to say "already deleted" and to write it in the audit line.
+     * Deletion itself stays in anonymise_user, so which columns count as identifying is still
+     * decided in one place, in a migration.
+     */
+    suspend fun deleteAccount(userId: String): AccountDeleted
     suspend fun revokeInvite(code: String): Boolean
     suspend fun users(
         limit: Int,
@@ -296,6 +341,27 @@ class PostgresAdminStore(private val dataSource: DataSource) : AdminStore {
 
     private suspend fun <T> query(block: (Connection) -> T): T = withContext(Dispatchers.IO) {
         dataSource.connection.use(block)
+    }
+
+    /**
+     * [query] in one transaction, as PostgresAuthStore's. Only [deleteAccount] needs it: its
+     * count of the shop accounts anonymise_user deleted reads now(), which is the same value
+     * only inside the call's own transaction.
+     */
+    private suspend fun <T> tx(block: (Connection) -> T): T = withContext(Dispatchers.IO) {
+        dataSource.connection.use { connection ->
+            connection.autoCommit = false
+            try {
+                val result = block(connection)
+                connection.commit()
+                result
+            } catch (e: Throwable) {
+                connection.rollback()
+                throw e
+            } finally {
+                connection.autoCommit = true
+            }
+        }
     }
 
 
@@ -662,6 +728,71 @@ class PostgresAdminStore(private val dataSource: DataSource) : AdminStore {
             statement.setString(2, userId)
             statement.executeUpdate() > 0
         }
+    }
+
+    override suspend fun account(userId: String): AccountForDeletion? = query { connection ->
+        // The Users list's columns for one row, plus what deleting it would take with it.
+        connection.prepareStatement(
+            """
+            select u.id::text, u.phone, u.display_name, u.account_type, u.business_name, u.created_at,
+                   (select count(*)::int from sessions s where s.user_id = u.id),
+                   (u.deleted_at is not null),
+                   u.is_tester, u.audience, u.shop_mode,
+                   u.shop_of_user_id::text, o.phone,
+                   -- The test anonymise_user applies to the shop it deletes with the account (V43).
+                   exists (select 1 from users l where l.shop_of_user_id = u.id and l.anonymised_at is null),
+                   (select count(*)::int from tracker_transactions t where t.user_id = u.id),
+                   (select count(*)::int from tracker_unread_counts c where c.user_id = u.id)
+            from users u
+            left join users o on o.id = u.shop_of_user_id
+            where u.id = ?::uuid
+            """.trimIndent()
+        ).use { statement ->
+            statement.setString(1, userId)
+            statement.executeQuery().use { rows ->
+                if (!rows.next()) return@use null
+                AccountForDeletion(
+                    user = UserRow(
+                        id = rows.getString(1),
+                        phone = rows.getString(2),
+                        name = rows.getString(3),
+                        accountType = rows.getString(4),
+                        businessName = rows.getString(5),
+                        createdAt = rows.getTimestamp(6).toInstant(),
+                        assessments = rows.getInt(7),
+                        deleted = rows.getBoolean(8),
+                        isTester = rows.getBoolean(9),
+                        audience = Audience.fromId(rows.getString(10).orEmpty()) ?: Audience.BUYER,
+                        shopMode = rows.getBoolean(11),
+                        shopOfUserId = rows.getString(12),
+                        shopOfPhone = rows.getString(13),
+                    ),
+                    hasLiveShop = rows.getBoolean(14),
+                    expenseLogPayments = rows.getInt(15),
+                    expenseLogDailyCounts = rows.getInt(16),
+                )
+            }
+        }
+    }
+
+    override suspend fun deleteAccount(userId: String): AccountDeleted = tx { connection ->
+        // The app's own statement (PostgresAuthStore.markAccountDeleted), with its answer kept.
+        // No update or delete here: anonymise_user is the deletion.
+        val anonymised = connection.prepareStatement("select anonymise_user(?::uuid)").use { statement ->
+            statement.setString(1, userId)
+            statement.executeQuery().use { rows -> rows.next() && rows.getBoolean(1) }
+        }
+        // The shop accounts this call anonymised, counted after it: anonymise_user stamps
+        // anonymised_at with now(), which is this transaction's start time. Counted before the
+        // call, a shop that the person's own "Delete my account" anonymised a moment earlier
+        // would be reported as deleted here too.
+        val shopsDeleted = connection.prepareStatement(
+            "select count(*)::int from users where shop_of_user_id = ?::uuid and anonymised_at = now()"
+        ).use { statement ->
+            statement.setString(1, userId)
+            statement.executeQuery().use { rows -> if (rows.next()) rows.getInt(1) else 0 }
+        }
+        AccountDeleted(anonymised = anonymised, linkedShopDeleted = shopsDeleted > 0)
     }
 
     override suspend fun revokeInvite(code: String): Boolean = query { connection ->

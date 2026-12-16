@@ -60,12 +60,25 @@ data class Registration(
     val latitude: Double?,
     val longitude: Double?,
     val accuracyMetres: Double?,
+    /**
+     * A code for this app is refused before anything is created or redeemed (rows 97 and 99).
+     * Set by the route from the app that is signing up (refusedAudience): a code for the other
+     * app made an account the asking app then could not use, holding the person's name and
+     * number. Null, for a request that does not name its app, decides nothing.
+     */
+    val refuseAudience: Audience? = null,
 )
 
 sealed interface RegisterOutcome {
     data class Created(val userId: String) : RegisterOutcome
     /** Unknown, revoked, or already redeemed — one answer for all three, on purpose. */
     data object InviteUnusable : RegisterOutcome
+    /**
+     * A usable code for the app [Registration.refuseAudience] names (rows 97 and 99). Nothing created,
+     * the code unredeemed, so it still works in the app it is for. Answered to the phone as
+     * [InviteUnusable] is.
+     */
+    data object InviteForOtherApp : RegisterOutcome
     /** That phone already has an account for the invite's app (V38: one per number per
      *  app). Distinct from an unusable invite: the caller needs to know to sign in instead,
      *  and it reveals nothing an attacker could not learn by trying to sign in. */
@@ -211,6 +224,12 @@ class PostgresAuthStore(private val dataSource: DataSource) : AuthStore {
         // Shop mode (V39, row 12) comes with the code too: only a shop DIL gives a tablet to
         // gets one, and the business question at sign-up does not turn it on.
         val (grantsTester, audienceId, grantsShopMode) = grants
+
+        // Rows 97 and 99: a code for an app the caller cannot use, refused here, after the read and
+        // before the insert, so nothing is created and the code stays unredeemed.
+        if (refusesCode(registration.refuseAudience, audienceId)) {
+            return@tx RegisterOutcome.InviteForOtherApp
+        }
 
         // No CASE around the point: ST_MakePoint(NULL, NULL) is already NULL, and
         // `? is null` gives Postgres no type to infer, which fails at prepare time
@@ -557,6 +576,14 @@ class PostgresAuthStore(private val dataSource: DataSource) : AuthStore {
          * that read the code before anonymise_user committed would find the unique index
          * free once it did. The lock makes the read wait and re-check revoked_at.
          */
+        /**
+         * Whether [register] refuses a usable code whose app is [codeAudience], the
+         * `invite_codes.audience` it read (row 97). A function of its own so AuthTest holds the
+         * store to the same rule its fake applies; the tests have no database.
+         */
+        internal fun refusesCode(refuse: Audience?, codeAudience: String?): Boolean =
+            refuse != null && refuse.id == codeAudience
+
         const val REDEEMABLE_INVITE =
             "select grants_tester, audience, grants_shop_mode from invite_codes where code = ? and revoked_at is null for share"
 
