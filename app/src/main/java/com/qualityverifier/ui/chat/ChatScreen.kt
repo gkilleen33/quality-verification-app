@@ -105,6 +105,13 @@ import com.qualityverifier.shop.keepsScreenOn
 import com.qualityverifier.ui.shopMode as currentShopMode
 import com.qualityverifier.ui.rememberReportLabels
 import com.qualityverifier.ui.rememberTesterLabels
+import androidx.compose.ui.platform.LocalConfiguration
+import com.qualityverifier.data.aireports.AiReplyReports
+import com.qualityverifier.text.AiReplyLabels
+import com.qualityverifier.ui.aireports.AiReplyControlFor
+import com.qualityverifier.ui.aireports.AiReplyLabelFor
+import com.qualityverifier.ui.aireports.AiReplyMarks
+import com.qualityverifier.ui.aireports.ReportProblemSheet
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -238,6 +245,27 @@ fun ChatScreen(
     val kagua = rememberKaguaLabels(shareable?.second?.language)
     val testerLabels = rememberTesterLabels(shareable?.second?.language)
     val runLabels = rememberReportLabels(run?.plan?.language)
+
+    // Row 103's label and row 102's control on each reply Claude wrote (v0.7.4), in the language
+    // the reply is shown in. Every assessment on this phone is the account's own, a shop tablet's
+    // included, so the control shows wherever the label does. Screen elements only: nothing here
+    // writes a message or reaches the server's conversation.
+    val deviceLanguage = LocalConfiguration.current.locales[0].language
+    val conversationLanguage = shareable?.second?.language ?: run?.plan?.language
+    val reportedReplies by remember(sessionId) { container.aiReplyReports.reportedIn(sessionId) }
+        .collectAsState(initial = emptySet())
+    var reportingReply by rememberSaveable { mutableStateOf<String?>(null) }
+    val aiLabelsFor: (String) -> AiReplyLabels = { id ->
+        AiReplyLabels.forLanguage(AiReplyTurn.languageOf(parsed[id], conversationLanguage) ?: deviceLanguage)
+    }
+    val aiMarks = AiReplyMarks(
+        labelsFor = aiLabelsFor,
+        isReported = { id ->
+            messages.firstOrNull { it.id == id }?.let { AiReplyReports.keyOf(it.text) in reportedReplies } == true
+        },
+        canReport = true,
+        onReport = { reportingReply = it },
+    )
     // Drawn as the last item in the list rather than under the verdict, so follow-up
     // questions do not push it out of reach.
     val controls = ChatControls.of(
@@ -479,6 +507,11 @@ fun ChatScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         items(messages, key = { it.id }) { message ->
+                            val planShown = active != null && message.id == active.sourceMessageId
+                            val marks = AiReplyTurn.of(message, parsed[message.id], planShown, aiMarks.canReport)
+                            if (marks.label) {
+                                AiReplyLabelFor(aiMarks, message.id, Modifier.padding(bottom = 6.dp))
+                            }
                             MessageBubble(
                                 message = message,
                                 content = parsed[message.id],
@@ -489,15 +522,16 @@ fun ChatScreen(
                                     problemPosition = position
                                 },
                             )
-                            if (active != null && message.id == active.sourceMessageId) {
+                            if (planShown) {
                                 Spacer(Modifier.height(10.dp))
                                 PlanCard(
-                                    run = active,
+                                    run = active!!,
                                     labels = runLabels,
                                     onRetakeShot = viewModel::retakeShot,
                                     onChangeAnswer = viewModel::changeTestAnswer,
                                 )
                             }
+                            if (marks.control) AiReplyControlFor(aiMarks, message.id)
                         }
                         // Pinned to the end of the conversation rather than under the
                         // verdict itself, so that follow-up questions do not push it
@@ -800,7 +834,28 @@ fun ChatScreen(
                 problemsDoneFor = replyId
             },
             onClose = { problemReply = null },
+            // The page shows the report's own words, so it carries the report's label and control.
+            aiMarks = aiMarks,
+            replyId = replyId,
         )
+    }
+
+    // Row 102's sheet, over whichever page opened it. The report names the reply by its stored
+    // text, which is Claude's words as sent.
+    reportingReply?.let { replyId ->
+        val reply = messages.firstOrNull { it.id == replyId && it.role == Role.ASSISTANT }
+        if (reply == null) {
+            LaunchedEffect(replyId) { reportingReply = null }
+        } else {
+            val labels = aiLabelsFor(replyId)
+            ReportProblemSheet(
+                labels = labels,
+                onSubmit = { reason, note ->
+                    container.aiReplyReports.report(sessionId, replyId, reply.text, reason, labels.code, note)
+                },
+                onDismiss = { reportingReply = null },
+            )
+        }
     }
 
     // After the last problem's "Done" (row 57, P17).

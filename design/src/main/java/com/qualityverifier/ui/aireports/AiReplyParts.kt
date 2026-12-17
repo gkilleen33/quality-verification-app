@@ -79,6 +79,43 @@ fun AiLabel(labels: AiReplyLabels, modifier: Modifier = Modifier) {
 }
 
 /**
+ * What a screen needs to draw row 103's label and row 102's control on each reply it shows,
+ * passed down as one value. Each function takes the reply's message id on this phone.
+ *
+ * @property labelsFor the words, in the language the reply is shown in.
+ * @property isReported whether the reply is reported from this phone, sent or waiting.
+ * @property canReport false on another account's assessment: the label shows and the control
+ *   does not. Every assessment a phone holds is its account's own (the server sends no other),
+ *   so both apps pass true for their conversations.
+ * @property onReport opens the sheet for the reply.
+ */
+class AiReplyMarks(
+    val labelsFor: (String) -> AiReplyLabels,
+    val isReported: (String) -> Boolean,
+    val canReport: Boolean,
+    val onReport: (String) -> Unit,
+)
+
+/** Row 103's label for the reply [messageId], or nothing when [marks] is null. */
+@Composable
+fun AiReplyLabelFor(marks: AiReplyMarks?, messageId: String, modifier: Modifier = Modifier) {
+    if (marks != null) AiLabel(marks.labelsFor(messageId), modifier)
+}
+
+/** Row 102's control for the reply [messageId], or nothing when it may not be reported here. */
+@Composable
+fun AiReplyControlFor(marks: AiReplyMarks?, messageId: String, modifier: Modifier = Modifier) {
+    if (marks != null && marks.canReport) {
+        ReportProblemControl(
+            labels = marks.labelsFor(messageId),
+            reported = marks.isReported(messageId),
+            onClick = { marks.onReport(messageId) },
+            modifier = modifier,
+        )
+    }
+}
+
+/**
  * What the report control says and does (row 102), apart from the screen so a test can hold it:
  * "Report a problem", which opens the sheet and is read by TalkBack as "Report a problem with
  * this reply"; or, once a report is sent or saved, "Reported", which opens nothing.
