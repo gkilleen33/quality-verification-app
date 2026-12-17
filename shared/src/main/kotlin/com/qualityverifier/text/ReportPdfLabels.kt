@@ -9,7 +9,9 @@ import com.qualityverifier.domain.WorkPart
  * reports reuse.
  *
  * Every line a report prints that is not the model's own text comes from here, so the PR
- * that adds a line lists it, and a translator has one place to look.
+ * that adds a line lists it, and a translator has one place to look. The one exception is
+ * row 103's AI label under the title (v0.7.4), which comes from [AiReplyLabels] so the reports
+ * and the apps' screens say it in the same words.
  *
  * TRANSLATION STATUS: the Swahili below is unreviewed, like the rest of [ReportLabels], and
  * needs a native speaker before any report leaves a pilot phone in Swahili. The lines that

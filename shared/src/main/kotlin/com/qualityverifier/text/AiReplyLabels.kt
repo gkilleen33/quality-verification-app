@@ -8,8 +8,10 @@ import com.qualityverifier.domain.AiReportReason
  * approve in the pull request). One class for both apps, so the two say the same thing in the
  * same words, and the admin portal reads the reasons from [ENGLISH].
  *
- * A screen element only: none of these words is ever written into a message, a preview, or
- * anything sent to the server or to Claude.
+ * None of these words is ever written into a message or sent to Claude. The phone shows them
+ * on screen and never sends them to the server; the server prints only the label, under each
+ * report's title (ReportComposer), so the PDFs, the link's download and the Fundi Bora preview
+ * carry it too.
  */
 data class AiReplyLabels(
     val code: String,

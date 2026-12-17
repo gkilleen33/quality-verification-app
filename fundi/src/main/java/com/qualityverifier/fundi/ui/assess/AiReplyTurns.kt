@@ -26,8 +26,10 @@ internal data class FundiAiTurn(val label: Boolean, val control: Boolean) {
 
         fun of(message: ChatMessage, content: AssistantContent?, canReport: Boolean, planShown: Boolean = false): FundiAiTurn {
             if (message.role != Role.ASSISTANT) return NONE
+            // A reply that is only a plan is drawn as the plan card, so it keeps its label.
             val drawn = content == null || content.verdict != null || content.diagnosis != null ||
-                content.fixPlan != null || content.displayProse.isNotBlank() || content.prose.isNotBlank()
+                content.fixPlan != null || content.plan != null || planShown ||
+                content.displayProse.isNotBlank() || content.prose.isNotBlank()
             if (!drawn) return NONE
             return FundiAiTurn(label = true, control = canReport && !planShown)
         }

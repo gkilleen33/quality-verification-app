@@ -74,6 +74,12 @@ class AiReplyTurnsTest {
         // the plan card under it.
         val content = parseAssistantContent(diagnosis.text)
         assertEquals(FundiAiTurn(label = true, control = false), FundiAiTurn.of(diagnosis, content, canReport = true, planShown = true))
+        // A reply that is only a plan, with no words above it, still has its label over the card.
+        val planOnly = ChatMessage("a8", Role.ASSISTANT, "```qv-plan {}```")
+        assertEquals(
+            FundiAiTurn(label = true, control = false),
+            FundiAiTurn.of(planOnly, AssistantContent(prose = "", plan = com.qualityverifier.domain.AssessmentPlan()), canReport = true, planShown = true),
+        )
 
         // A reply shown translated is reported in the language shown; one that failed to
         // translate, as written.

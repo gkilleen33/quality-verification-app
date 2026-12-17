@@ -719,10 +719,6 @@ class ReportComposer {
             ?: piece.itemTypeId
 
     /**
-     * The language of the newest verdict that declared one, else English: one language for
-     * the whole report, since its headings cannot change half way down.
-     */
-    /**
      * Row 103's label (v0.7.4), under every report's title, in the report's language: every
      * report prints problems and verdicts Claude wrote. The same words as the apps' label
      * (AiReplyLabels), so the PDF, the link's download and the in-app preview say what the
@@ -730,6 +726,10 @@ class ReportComposer {
      */
     private fun aiLabel(labels: ReportLabels): NoteBlock = NoteBlock(AiReplyLabels.forLanguage(labels.code).aiLabel)
 
+    /**
+     * The language of the newest verdict that declared one, else English: one language for
+     * the whole report, since its headings cannot change half way down.
+     */
     private fun labelsFor(assessments: List<ReportAssessment>): ReportLabels =
         ReportLabels.forLanguage(assessments.lastOrNull { it.verdictLanguage != null }?.verdictLanguage)
 
