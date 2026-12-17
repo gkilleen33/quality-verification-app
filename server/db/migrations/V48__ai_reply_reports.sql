@@ -16,12 +16,18 @@
 -- answers "already reported". The unique constraint on (user_id, message_id) holds one report per
 -- account per reply whatever id a second report carries.
 --
+-- WHICH REPLY. The phone's id for a reply is its own, not the server's (ReplyTranslation.keyOf),
+-- so the phone names the reply by its id and by the SHA-256 of its text. The server's insert
+-- takes the reply Claude wrote in the session with that id or, failing that, the first one with
+-- that text, as V41's translations name a reply; message_id holds the server's id.
+--
 -- WHAT IS CHECKED. The reason (AiReportReason in shared/), the language the reply was shown in
 -- (en or sw, as V41's translations), the audience, and the note's length, at most 1,000
 -- characters, by CHECKs. audience has no default: every insert names it, from the account's own
--- users row. That the session is the account's own and not deleted, and that the message is in
--- that session and written by Claude (role ASSISTANT), is part of the server's insert, since a
--- CHECK cannot read another table; the first self-test runs that insert.
+-- users row. That the session is the account's own, not deleted on the phone, and of an account
+-- not deleted, and that the reply is in that session and written by Claude (role ASSISTANT), is
+-- part of the server's insert, since a CHECK cannot read another table; the first self-test runs
+-- that insert.
 --
 -- NEVER SENT TO CLAUDE. Nothing that builds a request reads this table, no column is added to
 -- messages or sessions, and a report adds no message to its session.
@@ -81,43 +87,87 @@ CREATE INDEX ai_reply_reports_session_idx ON ai_reply_reports (session_id);
 -- Everything is rolled back by the known error at the end.
 DO $$
 DECLARE
-    fundi_user uuid := '00000000-0000-4000-8000-000000000480';
-    other_user uuid := '00000000-0000-4000-8000-000000000481';
-    session    uuid := '00000000-0000-4000-8000-000000000482';
-    question   uuid := '00000000-0000-4000-8000-000000000483';
-    reply      uuid := '00000000-0000-4000-8000-000000000484';
-    report_one uuid := '00000000-0000-4000-8000-000000000485';
-    report_two uuid := '00000000-0000-4000-8000-000000000486';
-    made       integer;
-    refused    boolean;
+    fundi_user   uuid := '00000000-0000-4000-8000-000000000480';
+    other_user   uuid := '00000000-0000-4000-8000-000000000481';
+    session      uuid := '00000000-0000-4000-8000-000000000482';
+    question     uuid := '00000000-0000-4000-8000-000000000483';
+    reply        uuid := '00000000-0000-4000-8000-000000000484';
+    -- A second reply nobody reports until the access checks below, so only the check under test
+    -- can stop each of their inserts, never the one-report-per-reply rule.
+    reply_two    uuid := '00000000-0000-4000-8000-00000000048f';
+    -- The phone's own id for [reply], which the server has never seen.
+    phone_reply  uuid := '00000000-0000-4000-8000-000000000490';
+    report_one   uuid := '00000000-0000-4000-8000-000000000485';
+    report_two   uuid := '00000000-0000-4000-8000-000000000486';
+    reply_sha    text := encode(sha256(convert_to('self-test reply', 'UTF8')), 'hex');
+    question_sha text := encode(sha256(convert_to('self-test question', 'UTF8')), 'hex');
+    made         integer;
+    refused      boolean;
 BEGIN
     BEGIN
         INSERT INTO users (id, audience) VALUES (fundi_user, 'fundi'), (other_user, 'fundi');
         INSERT INTO sessions (id, user_id, item_type_id, audience) VALUES (session, fundi_user, 'wooden-table', 'fundi');
         INSERT INTO messages (id, session_id, role, text, ordinal)
         VALUES (question, session, 'USER', 'self-test question', 0),
-               (reply, session, 'ASSISTANT', 'self-test reply', 1);
+               (reply, session, 'ASSISTANT', 'self-test reply', 1),
+               (reply_two, session, 'ASSISTANT', 'self-test second reply', 2);
 
-        -- The server's insert (PostgresAiReportStore.INSERT_REPORT), run twice with the same id,
-        -- as a phone sending again after a lost reply would: one report.
+        -- The server's insert (PostgresAiReportStore.INSERT_REPORT), naming the reply by the
+        -- phone's own id and its text's hash, run twice with the same report id, as a phone
+        -- sending again after a lost reply would: one report, on the server's reply.
         insert into ai_reply_reports (id, user_id, session_id, message_id, audience, reason, shown_language, note)
         select report_one::uuid, s.user_id, s.id, m.id, 'fundi', 'wrong', 'sw', 'self-test note'
-          from sessions s join messages m on m.session_id = s.id
+          from sessions s
+          join users u on u.id = s.user_id and u.deleted_at is null
+          join lateral (
+              select r.id from messages r
+               where r.session_id = s.id and r.role = 'ASSISTANT'
+                 and (r.id = phone_reply::uuid or encode(sha256(convert_to(r.text, 'UTF8')), 'hex') = reply_sha)
+               order by (r.id = phone_reply::uuid) desc, r.ordinal
+               limit 1
+          ) m on true
          where s.id = session::uuid and s.user_id = fundi_user::uuid and s.client_deleted_at is null
-           and m.id = reply::uuid and m.role = 'ASSISTANT'
         on conflict do nothing;
         insert into ai_reply_reports (id, user_id, session_id, message_id, audience, reason, shown_language, note)
         select report_one::uuid, s.user_id, s.id, m.id, 'fundi', 'wrong', 'sw', 'self-test note'
-          from sessions s join messages m on m.session_id = s.id
+          from sessions s
+          join users u on u.id = s.user_id and u.deleted_at is null
+          join lateral (
+              select r.id from messages r
+               where r.session_id = s.id and r.role = 'ASSISTANT'
+                 and (r.id = phone_reply::uuid or encode(sha256(convert_to(r.text, 'UTF8')), 'hex') = reply_sha)
+               order by (r.id = phone_reply::uuid) desc, r.ordinal
+               limit 1
+          ) m on true
          where s.id = session::uuid and s.user_id = fundi_user::uuid and s.client_deleted_at is null
-           and m.id = reply::uuid and m.role = 'ASSISTANT'
         on conflict do nothing;
         SELECT count(*) INTO made FROM ai_reply_reports WHERE session_id = session;
         IF made <> 1 THEN
             RAISE EXCEPTION 'V48 self-test: the same report sent twice made % rows, not 1', made;
         END IF;
+        IF NOT EXISTS (SELECT 1 FROM ai_reply_reports WHERE id = report_one AND message_id = reply) THEN
+            RAISE EXCEPTION 'V48 self-test: the reply named by its text was not the server''s reply';
+        END IF;
 
-        -- A second report on the same reply, with a new id: refused, one report per account per reply.
+        -- The same reply named by the server's id, with a new report id: nothing new is stored.
+        insert into ai_reply_reports (id, user_id, session_id, message_id, audience, reason, shown_language, note)
+        select report_two::uuid, s.user_id, s.id, m.id, 'fundi', 'offensive', 'en', null
+          from sessions s
+          join users u on u.id = s.user_id and u.deleted_at is null
+          join lateral (
+              select r.id from messages r
+               where r.session_id = s.id and r.role = 'ASSISTANT'
+                 and (r.id = reply::uuid or encode(sha256(convert_to(r.text, 'UTF8')), 'hex') = null)
+               order by (r.id = reply::uuid) desc, r.ordinal
+               limit 1
+          ) m on true
+         where s.id = session::uuid and s.user_id = fundi_user::uuid and s.client_deleted_at is null
+        on conflict do nothing;
+        IF EXISTS (SELECT 1 FROM ai_reply_reports WHERE id = report_two) THEN
+            RAISE EXCEPTION 'V48 self-test: a second report on the same reply was stored';
+        END IF;
+
+        -- Written straight in, a second report on the same reply is refused by the constraint.
         refused := false;
         BEGIN
             INSERT INTO ai_reply_reports (id, user_id, session_id, message_id, audience, reason, shown_language)
@@ -129,22 +179,41 @@ BEGIN
             RAISE EXCEPTION 'V48 self-test: a second report on the same reply was accepted';
         END IF;
 
-        -- The insert stores nothing on the message the user wrote, nor for another account.
+        -- The insert stores nothing on the message the user wrote, by its id or its text.
         insert into ai_reply_reports (id, user_id, session_id, message_id, audience, reason, shown_language, note)
         select report_two::uuid, s.user_id, s.id, m.id, 'fundi', 'other', 'en', null
-          from sessions s join messages m on m.session_id = s.id
+          from sessions s
+          join users u on u.id = s.user_id and u.deleted_at is null
+          join lateral (
+              select r.id from messages r
+               where r.session_id = s.id and r.role = 'ASSISTANT'
+                 and (r.id = question::uuid or encode(sha256(convert_to(r.text, 'UTF8')), 'hex') = question_sha)
+               order by (r.id = question::uuid) desc, r.ordinal
+               limit 1
+          ) m on true
          where s.id = session::uuid and s.user_id = fundi_user::uuid and s.client_deleted_at is null
-           and m.id = question::uuid and m.role = 'ASSISTANT'
         on conflict do nothing;
+        IF EXISTS (SELECT 1 FROM ai_reply_reports WHERE id = report_two) THEN
+            RAISE EXCEPTION 'V48 self-test: a report on the user''s own message was stored';
+        END IF;
+
+        -- Nor on a reply in another account's session: reply_two is unreported, so only the
+        -- ownership check can stop it.
         insert into ai_reply_reports (id, user_id, session_id, message_id, audience, reason, shown_language, note)
         select report_two::uuid, s.user_id, s.id, m.id, 'fundi', 'other', 'en', null
-          from sessions s join messages m on m.session_id = s.id
+          from sessions s
+          join users u on u.id = s.user_id and u.deleted_at is null
+          join lateral (
+              select r.id from messages r
+               where r.session_id = s.id and r.role = 'ASSISTANT'
+                 and (r.id = reply_two::uuid or encode(sha256(convert_to(r.text, 'UTF8')), 'hex') = null)
+               order by (r.id = reply_two::uuid) desc, r.ordinal
+               limit 1
+          ) m on true
          where s.id = session::uuid and s.user_id = other_user::uuid and s.client_deleted_at is null
-           and m.id = reply::uuid and m.role = 'ASSISTANT'
         on conflict do nothing;
-        SELECT count(*) INTO made FROM ai_reply_reports WHERE id = report_two;
-        IF made <> 0 THEN
-            RAISE EXCEPTION 'V48 self-test: a report on the user''s message or another account''s session was stored';
+        IF EXISTS (SELECT 1 FROM ai_reply_reports WHERE id = report_two) THEN
+            RAISE EXCEPTION 'V48 self-test: a report on another account''s session was stored';
         END IF;
 
         -- An unknown reason, an unknown language, a note of 1,001 characters, and no audience.
@@ -192,21 +261,50 @@ BEGIN
             RAISE EXCEPTION 'V48 self-test: a report without an audience was accepted';
         END IF;
 
-        -- A note of exactly 1,000 characters fits.
+        -- A note of exactly 1,000 characters fits. Removed again, so reply_two stays unreported.
         INSERT INTO ai_reply_reports (id, user_id, session_id, message_id, audience, reason, shown_language, note)
         VALUES (report_two, other_user, session, reply, 'fundi', 'wrong', 'en', repeat('a', 1000));
-
-        -- Once the session is deleted on the phone, the insert stores nothing more.
-        UPDATE sessions SET client_deleted_at = now() WHERE id = session;
         DELETE FROM ai_reply_reports WHERE id = report_two;
+
+        -- Once the session is deleted on the phone, the insert stores nothing on reply_two, which
+        -- nobody has reported, so only the deletion can stop it.
+        UPDATE sessions SET client_deleted_at = now() WHERE id = session;
         insert into ai_reply_reports (id, user_id, session_id, message_id, audience, reason, shown_language, note)
         select report_two::uuid, s.user_id, s.id, m.id, 'fundi', 'other', 'en', null
-          from sessions s join messages m on m.session_id = s.id
+          from sessions s
+          join users u on u.id = s.user_id and u.deleted_at is null
+          join lateral (
+              select r.id from messages r
+               where r.session_id = s.id and r.role = 'ASSISTANT'
+                 and (r.id = reply_two::uuid or encode(sha256(convert_to(r.text, 'UTF8')), 'hex') = null)
+               order by (r.id = reply_two::uuid) desc, r.ordinal
+               limit 1
+          ) m on true
          where s.id = session::uuid and s.user_id = fundi_user::uuid and s.client_deleted_at is null
-           and m.id = reply::uuid and m.role = 'ASSISTANT'
         on conflict do nothing;
         IF EXISTS (SELECT 1 FROM ai_reply_reports WHERE id = report_two) THEN
             RAISE EXCEPTION 'V48 self-test: a report on a session deleted on the phone was stored';
+        END IF;
+
+        -- Nor once the account is deleted, even with the session restored: a note sent as
+        -- anonymise_user runs would otherwise outlive it.
+        UPDATE sessions SET client_deleted_at = NULL WHERE id = session;
+        UPDATE users SET deleted_at = now() WHERE id = fundi_user;
+        insert into ai_reply_reports (id, user_id, session_id, message_id, audience, reason, shown_language, note)
+        select report_two::uuid, s.user_id, s.id, m.id, 'fundi', 'other', 'en', 'self-test note'
+          from sessions s
+          join users u on u.id = s.user_id and u.deleted_at is null
+          join lateral (
+              select r.id from messages r
+               where r.session_id = s.id and r.role = 'ASSISTANT'
+                 and (r.id = reply_two::uuid or encode(sha256(convert_to(r.text, 'UTF8')), 'hex') = null)
+               order by (r.id = reply_two::uuid) desc, r.ordinal
+               limit 1
+          ) m on true
+         where s.id = session::uuid and s.user_id = fundi_user::uuid and s.client_deleted_at is null
+        on conflict do nothing;
+        IF EXISTS (SELECT 1 FROM ai_reply_reports WHERE id = report_two) THEN
+            RAISE EXCEPTION 'V48 self-test: a report from a deleted account was stored';
         END IF;
 
         -- The purge of a client-deleted session takes its reports with it.

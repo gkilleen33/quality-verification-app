@@ -582,7 +582,10 @@ class MigrationsTest {
     fun `row 102 - the store reports by the statement V48 tests`() {
         val text = sqlOf(files.first { it.name == "V48__ai_reply_reports.sql" }).lowercase()
         val binds = ArrayDeque(
-            listOf("report_one", "'fundi'", "'wrong'", "'sw'", "'self-test note'", "session", "fundi_user", "reply"),
+            listOf(
+                "report_one", "'fundi'", "'wrong'", "'sw'", "'self-test note'",
+                "phone_reply", "reply_sha", "phone_reply", "session", "fundi_user",
+            ),
         )
         val store = com.qualityverifier.server.db.PostgresAiReportStore.INSERT_REPORT
             .replace(Regex("""\?""")) { binds.removeFirst() }

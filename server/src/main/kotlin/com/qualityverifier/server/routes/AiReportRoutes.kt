@@ -26,6 +26,10 @@ private val log = LoggerFactory.getLogger("com.qualityverifier.server.aireports"
  * The body of `POST /v1/ai-reports` (row 102). [reportId] is a uuid the phone makes, so a
  * report sent again after a lost reply is recognised. No audience: the server reads the
  * account's own, and the strict JSON reader refuses a body that tries to send one.
+ *
+ * [messageId] is the phone's id for the reply, which is the server's only when the phone
+ * downloaded the reply; [replySha256] is the SHA-256 of the reply's text, lowercase hex
+ * (ReplyTranslation.keyOf), by which the server finds a reply the phone stored under its own id.
  */
 @Serializable
 data class AiReportDto(
@@ -35,6 +39,7 @@ data class AiReportDto(
     val reason: String,
     val shownLanguage: String,
     val note: String? = null,
+    val replySha256: String? = null,
 )
 
 /** The answer to a report the server holds: `created` now, or `already_reported`. */
@@ -55,7 +60,11 @@ data class AiReportReceipt(val reportId: String, val status: String)
  * - 403 `not_your_session` (another account's, which covers a manager or worker on someone
  *   else's assessment, or deleted on the phone) and 403 `wrong_app` (ExpenseLog, which signs in
  *   with the Fundi Bora account but shows no AI reply);
- * - 422 for a reason, language or note the server does not take, or a message the user wrote.
+ * - 422 for a reason, language or note the server does not take, or a message the user wrote
+ *   (`not_a_reply`); the phone drops the report, as for a 403;
+ * - beside those the specification gave: 400 for an id that is not a uuid or a hash that is not
+ *   SHA-256, 401 for an account that is gone, and 409 `report_id_taken` for a report id another
+ *   account's report has. The phone drops each of these too.
  *
  * Nothing here reaches Claude, the stored conversation, or a log line: the note is free text,
  * and Application's error handlers log only the kind of failure on this path.
@@ -74,8 +83,12 @@ fun Route.aiReportRoutes(store: AiReportStore, auth: AuthStore) {
                 return@post call.respond(HttpStatusCode.Forbidden, ErrorResponse("wrong_app"))
             }
             val body = call.receive<AiReportDto>()
-            if (!isUuid(body.reportId) || !isUuid(body.sessionId) || !isUuid(body.messageId)) {
+            if (listOf(body.reportId, body.sessionId, body.messageId).any { !CANONICAL_UUID.matches(it) }) {
                 return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("invalid_request", "ids must be uuids"))
+            }
+            val replySha256 = body.replySha256?.lowercase()
+            if (replySha256 != null && !SHA256_HEX.matches(replySha256)) {
+                return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("invalid_request", "replySha256 must be SHA-256 hex"))
             }
             val reason = AiReportReason.fromId(body.reason)
                 ?: return@post call.respond(HttpStatusCode.UnprocessableEntity, ErrorResponse("invalid_reason"))
@@ -89,6 +102,7 @@ fun Route.aiReportRoutes(store: AiReportStore, auth: AuthStore) {
                 reportId = body.reportId,
                 sessionId = body.sessionId,
                 messageId = body.messageId,
+                replySha256 = replySha256,
                 reason = reason,
                 shownLanguage = body.shownLanguage,
                 note = AiReplyReports.normaliseNote(body.note),
@@ -112,3 +126,13 @@ fun Route.aiReportRoutes(store: AiReportStore, auth: AuthStore) {
         }
     }
 }
+
+/**
+ * A uuid as PostgreSQL's `uuid` type reads it, 8-4-4-4-12 hex digits. Stricter than [isUuid]:
+ * Java's UUID.fromString takes "1-1-1-1-1", which the cast in the insert would refuse with a
+ * 500.
+ */
+private val CANONICAL_UUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+/** A SHA-256 as ReplyTranslation.keyOf writes it: 64 lowercase hex digits. */
+private val SHA256_HEX = Regex("^[0-9a-f]{64}$")

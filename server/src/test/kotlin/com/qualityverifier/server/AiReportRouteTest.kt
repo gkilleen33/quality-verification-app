@@ -17,6 +17,7 @@ import com.qualityverifier.server.db.RegisterOutcome
 import com.qualityverifier.server.db.Registration
 import com.qualityverifier.server.db.StoredRefresh
 import com.qualityverifier.server.db.UserRow
+import com.qualityverifier.text.ReplyTranslation
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation as ClientContentNegotiation
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -40,9 +41,10 @@ import java.time.Instant
 
 /**
  * "Report a problem" under a reply Claude wrote (V48, release scope row 102). The store's rule,
- * the account's own session, not deleted on the phone, and a message Claude wrote, is in its
- * SQL, which V48's self-test runs; [FakeReports] states the same rule in memory. Nothing here
- * reaches Claude: the Claude client and chat store in this harness fail the test if called.
+ * the account's own session, not deleted on the phone, and a reply Claude wrote, found by the
+ * phone's id or by its text, is in its SQL, which V48's self-test runs; [FakeReports] states the
+ * same rule in memory. Nothing here reaches Claude: the Claude client and chat store in this
+ * harness fail the test if called.
  */
 class AiReportRouteTest {
 
@@ -63,11 +65,36 @@ class AiReportRouteTest {
         val stored = store.rows.single()
         assertEquals(REPORT_ONE, stored.report.reportId)
         assertEquals(MAKER, stored.userId)
+        assertEquals(MAKER_REPLY, stored.replyId)
         // From the account's row, never from the body.
         assertEquals(Audience.FUNDI, stored.audience)
         assertEquals("wrong", stored.report.reason.id)
         assertEquals("sw", stored.report.shownLanguage)
         assertEquals("It told me to use glue on a loose joint.", stored.report.note)
+    }
+
+    @Test
+    fun `row 102 - a reply the phone holds under its own id is found by its text`() = testApplication {
+        // A reply the phone received after its own turn is stored under an id the phone made;
+        // the server's id for it is different (ReplyTranslation.keyOf). The hash names it.
+        val store = FakeReports()
+        val app = withReports(store)
+
+        val response = app.post("/v1/ai-reports") {
+            auth(MAKER); body(REPORT_ONE, MAKER_SESSION, PHONE_REPLY_ID, sha = ReplyTranslation.keyOf(MAKER_REPLY_TEXT).uppercase())
+        }
+        val unknown = app.post("/v1/ai-reports") {
+            auth(MAKER); body(REPORT_TWO, MAKER_SESSION, UNKNOWN, sha = ReplyTranslation.keyOf("Some other words."))
+        }
+        val badHash = app.post("/v1/ai-reports") {
+            auth(MAKER); body(REPORT_TWO, MAKER_SESSION, UNKNOWN, sha = "not-a-hash")
+        }
+
+        assertEquals(HttpStatusCode.Created, response.status)
+        assertEquals(MAKER_REPLY, store.rows.single().replyId)
+        assertEquals(HttpStatusCode.NotFound, unknown.status)
+        assertTrue(unknown.bodyAsText().contains("no_such_message"))
+        assertEquals(HttpStatusCode.BadRequest, badHash.status)
     }
 
     @Test
@@ -78,9 +105,9 @@ class AiReportRouteTest {
 
         // The same report sent again after a lost reply.
         val again = app.post("/v1/ai-reports") { auth(MAKER); body(REPORT_ONE, MAKER_SESSION, MAKER_REPLY) }
-        // A new report, with its own id, on the reply already reported.
+        // A new report, with its own id, on the reply already reported, named by its text.
         val second = app.post("/v1/ai-reports") {
-            auth(MAKER); body(REPORT_TWO, MAKER_SESSION, MAKER_REPLY, reason = "offensive")
+            auth(MAKER); body(REPORT_TWO, MAKER_SESSION, PHONE_REPLY_ID, reason = "offensive", sha = ReplyTranslation.keyOf(MAKER_REPLY_TEXT))
         }
 
         assertEquals(HttpStatusCode.OK, again.status)
@@ -125,7 +152,9 @@ class AiReportRouteTest {
         val store = FakeReports()
         val app = withReports(store)
 
-        val response = app.post("/v1/ai-reports") { auth(MAKER); body(REPORT_ONE, MAKER_SESSION, MAKER_QUESTION) }
+        val response = app.post("/v1/ai-reports") {
+            auth(MAKER); body(REPORT_ONE, MAKER_SESSION, MAKER_QUESTION, sha = ReplyTranslation.keyOf(MAKER_QUESTION_TEXT))
+        }
 
         assertEquals(HttpStatusCode.UnprocessableEntity, response.status)
         assertTrue(response.bodyAsText().contains("not_a_reply"))
@@ -157,10 +186,13 @@ class AiReportRouteTest {
         val long = app.post("/v1/ai-reports") {
             auth(MAKER); body(REPORT_ONE, MAKER_SESSION, MAKER_REPLY, note = "a".repeat(1001))
         }
+        // Java's UUID.fromString takes this; PostgreSQL's uuid would not.
+        val shortId = app.post("/v1/ai-reports") { auth(MAKER); body("1-1-1-1-1", MAKER_SESSION, MAKER_REPLY) }
         assertEquals(HttpStatusCode.UnprocessableEntity, reason.status)
         assertEquals(HttpStatusCode.UnprocessableEntity, language.status)
         assertEquals(HttpStatusCode.UnprocessableEntity, long.status)
         assertTrue(long.bodyAsText().contains("note_too_long"))
+        assertEquals(HttpStatusCode.BadRequest, shortId.status)
         assertTrue(store.rows.isEmpty())
 
         // Counted as PostgreSQL counts them: 1,000 emoji are 2,000 UTF-16 units and fit.
@@ -251,16 +283,21 @@ class AiReportRouteTest {
         reason: String = "wrong",
         language: String = "sw",
         note: String? = null,
+        sha: String? = null,
     ) {
         contentType(ContentType.Application.Json)
         val noteField = note?.let { ""","note":"$it"""" }.orEmpty()
+        val shaField = sha?.let { ""","replySha256":"$it"""" }.orEmpty()
         setBody(
             """{"reportId":"$reportId","sessionId":"$sessionId","messageId":"$messageId",""" +
-                """"reason":"$reason","shownLanguage":"$language"$noteField}""",
+                """"reason":"$reason","shownLanguage":"$language"$noteField$shaField}""",
         )
     }
 
-    private data class Stored(val userId: String, val audience: Audience, val report: AiReport)
+    /** A stored report, with the server's id of the reply it was found to be about. */
+    private data class Stored(val userId: String, val audience: Audience, val report: AiReport, val replyId: String)
+
+    private data class Message(val sessionId: String, val role: Role, val text: String)
 
     /** PostgresAiReportStore's rule in memory: insert with the checks, then say why not. */
     private class FakeReports : AiReportStore {
@@ -274,33 +311,41 @@ class AiReportRouteTest {
         )
         private val deleted = setOf(DELETED_SESSION)
         private val messages = mapOf(
-            MAKER_QUESTION to (MAKER_SESSION to Role.USER),
-            MAKER_REPLY to (MAKER_SESSION to Role.ASSISTANT),
-            MANAGER_REPLY to (MANAGER_SESSION to Role.ASSISTANT),
-            BUYER_REPLY to (BUYER_SESSION to Role.ASSISTANT),
-            DELETED_REPLY to (DELETED_SESSION to Role.ASSISTANT),
+            MAKER_QUESTION to Message(MAKER_SESSION, Role.USER, MAKER_QUESTION_TEXT),
+            MAKER_REPLY to Message(MAKER_SESSION, Role.ASSISTANT, MAKER_REPLY_TEXT),
+            MANAGER_REPLY to Message(MANAGER_SESSION, Role.ASSISTANT, "The rail is square."),
+            BUYER_REPLY to Message(BUYER_SESSION, Role.ASSISTANT, "The legs are sound."),
+            DELETED_REPLY to Message(DELETED_SESSION, Role.ASSISTANT, "The top is cupped."),
         )
+
+        /** INSERT_REPORT's lateral join: the session's reply with this id, else the first with this text. */
+        private fun replyFor(report: AiReport): String? {
+            val replies = messages.filter { (_, m) -> m.sessionId == report.sessionId && m.role == Role.ASSISTANT }
+            return replies.keys.firstOrNull { it == report.messageId }
+                ?: replies.entries.firstOrNull { ReplyTranslation.keyOf(it.value.text) == report.replySha256 }?.key
+        }
 
         override suspend fun report(userId: String, audience: Audience, report: AiReport): AiReportOutcome {
             val owner = sessions[report.sessionId]
-            val message = messages[report.messageId]
-            val allowed = owner == userId && report.sessionId !in deleted &&
-                message == (report.sessionId to Role.ASSISTANT)
+            val reply = replyFor(report)
+            val allowed = owner == userId && report.sessionId !in deleted && reply != null
             val conflict = rows.any { it.report.reportId == report.reportId } ||
-                rows.any { it.userId == userId && it.report.messageId == report.messageId }
+                rows.any { it.userId == userId && it.replyId == reply }
             if (allowed && !conflict) {
-                rows += Stored(userId, audience, report)
+                rows += Stored(userId, audience, report, reply!!)
                 return AiReportOutcome.Created
             }
-            if (rows.any { it.userId == userId && (it.report.messageId == report.messageId || it.report.reportId == report.reportId) }) {
-                return AiReportOutcome.AlreadyReported
+            val held = rows.any {
+                it.userId == userId &&
+                    (it.report.reportId == report.reportId || (it.report.sessionId == report.sessionId && it.replyId == reply))
             }
+            if (held) return AiReportOutcome.AlreadyReported
             return when {
                 owner == null -> AiReportOutcome.NoSuchSession
                 owner != userId || report.sessionId in deleted -> AiReportOutcome.NotYours
-                message == null || message.first != report.sessionId -> AiReportOutcome.NoSuchMessage
-                message.second != Role.ASSISTANT -> AiReportOutcome.NotAReply
-                else -> AiReportOutcome.ReportIdTaken
+                reply != null -> AiReportOutcome.ReportIdTaken
+                messages[report.messageId]?.sessionId == report.sessionId -> AiReportOutcome.NotAReply
+                else -> AiReportOutcome.NoSuchMessage
             }
         }
     }
@@ -333,11 +378,15 @@ class AiReportRouteTest {
         const val DELETED_SESSION = "aaaaaaaa-2222-3333-4444-888888888888"
         const val MAKER_QUESTION = "bbbbbbbb-2222-3333-4444-555555555550"
         const val MAKER_REPLY = "bbbbbbbb-2222-3333-4444-555555555551"
+        /** The phone's own id for [MAKER_REPLY], which the server never saw. */
+        const val PHONE_REPLY_ID = "eeeeeeee-2222-3333-4444-555555555551"
         const val MANAGER_REPLY = "bbbbbbbb-2222-3333-4444-666666666661"
         const val BUYER_REPLY = "bbbbbbbb-2222-3333-4444-777777777771"
         const val DELETED_REPLY = "bbbbbbbb-2222-3333-4444-888888888881"
         const val REPORT_ONE = "cccccccc-2222-3333-4444-555555555551"
         const val REPORT_TWO = "cccccccc-2222-3333-4444-555555555552"
         const val UNKNOWN = "dddddddd-2222-3333-4444-000000000000"
+        const val MAKER_QUESTION_TEXT = "Is the joint sound?"
+        const val MAKER_REPLY_TEXT = "The mortise is loose. Glue and clamp it."
     }
 }
