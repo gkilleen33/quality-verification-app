@@ -38,8 +38,15 @@
 -- DELETION. The note is free text a person typed and may name somebody, so anonymise_user is
 -- redefined: V43's definition, the newest (V44 to V47 do not redefine it), copied whole, plus one
 -- statement that sets note to null on the account's reports. The reason, the language shown, the
--- reply and the time stay, as V36 keeps a tester's answer; user_id goes to null only if the users
--- row itself is ever deleted.
+-- reply and the time stay, as V36 keeps a tester's answer. user_id is ON DELETE SET NULL as in
+-- V36, but anonymise_user keeps the users row, and a users row deleted outright would take its
+-- sessions, and so their reports, with it.
+--
+-- KNOWN LIMITS. Two replies in one session with exactly the same text are one reply to a report
+-- that names it by its text: the first is taken, as V41's translations take it. An insert that
+-- runs while anonymise_user runs for the same account, in the same instant, can keep its note;
+-- the account is deleted from its own phone, so this needs a report sent from a second phone at
+-- that moment.
 --
 -- ROLLBACK. Revert the code first: the route, the portal page and the data API name the table.
 -- Then run V43's CREATE OR REPLACE of anonymise_user again, as it stands in V43, DROP TABLE
@@ -261,7 +268,8 @@ BEGIN
             RAISE EXCEPTION 'V48 self-test: a report without an audience was accepted';
         END IF;
 
-        -- A note of exactly 1,000 characters fits. Removed again, so reply_two stays unreported.
+        -- A note of exactly 1,000 characters fits (on reply, by other_user). Removed again, so the
+        -- checks below start from report_one alone.
         INSERT INTO ai_reply_reports (id, user_id, session_id, message_id, audience, reason, shown_language, note)
         VALUES (report_two, other_user, session, reply, 'fundi', 'wrong', 'en', repeat('a', 1000));
         DELETE FROM ai_reply_reports WHERE id = report_two;
@@ -307,7 +315,9 @@ BEGIN
             RAISE EXCEPTION 'V48 self-test: a report from a deleted account was stored';
         END IF;
 
-        -- The purge of a client-deleted session takes its reports with it.
+        -- The purge of a client-deleted session takes its reports with it. Deleting the session
+        -- deletes its messages too, so either cascade (session_id or message_id) removes them;
+        -- this checks the outcome, not which one.
         DELETE FROM sessions WHERE id = session;
         IF EXISTS (SELECT 1 FROM ai_reply_reports WHERE session_id = session) THEN
             RAISE EXCEPTION 'V48 self-test: a report outlived its session';
