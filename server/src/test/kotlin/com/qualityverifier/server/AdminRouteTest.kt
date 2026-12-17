@@ -1362,6 +1362,39 @@ class AdminRouteTest {
     }
 
     @Test
+    fun `row 73 - a number typed in five hyphenated groups is still a number`() = testApplication {
+        // Java's UUID.fromString takes "07-12-34-56-78"; the id check the Users search makes for
+        // row 102 must not, or the number would be searched as typed and audited with its digits.
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+
+        app.get("/admin/users?q=07-12-34-56-78")
+
+        assertEquals("+254712345678", store.sawSearch)
+        assertEquals("searched by phone number", store.audits.single { it.action == "search-users" }.detail)
+    }
+
+    @Test
+    fun `row 102 - a search by an account's whole id is searched unchanged`() = testApplication {
+        // How the AI reply reports page links an account to its row on the Users page.
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+        val allDigits = "12345678-1234-4123-8123-123456789012"
+
+        app.get("/admin/users?q=$REPORTING_ACCOUNT")
+        assertEquals(REPORTING_ACCOUNT, store.sawSearch)
+        // An id made only of digits is still an id, never a number.
+        app.get("/admin/users?q=$allDigits")
+        assertEquals(allDigits, store.sawSearch)
+        assertEquals(
+            listOf(REPORTING_ACCOUNT, allDigits),
+            store.audits.filter { it.action == "search-users" }.map { it.detail },
+        )
+    }
+
+    @Test
     fun `row 73 - a name search is audited as typed`() = testApplication {
         val store = FakeAdminStore()
         val app = withAdmin(store)
@@ -1928,13 +1961,17 @@ class AdminRouteTest {
     @Test
     fun `row 102 - the portal shows deleted for an account deleted since its report`() = testApplication {
         val store = FakeAdminStore()
-        store.aiReports = listOf(aiReport(NEWER_REPORT_SESSION, Instant.now(), accountDeleted = true))
+        store.aiReports = listOf(
+            aiReport(NEWER_REPORT_SESSION, Instant.now(), accountDeleted = true),
+            // An account whose row is gone altogether: user_id set to null.
+            aiReport(OLDER_REPORT_SESSION, Instant.now().minusSeconds(60)).copy(userId = null),
+        )
         val app = withAdmin(store)
         app.signIn()
 
         val body = app.get("/admin/ai-reports").bodyAsText()
 
-        assertTrue(body.contains("<span class=\"muted\">deleted</span>"))
+        assertEquals(2, Regex("""<span class="muted">deleted</span>""").findAll(body).count())
         assertFalse("no link to a deleted account", body.contains("/admin/users?q="))
     }
 

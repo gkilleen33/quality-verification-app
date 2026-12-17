@@ -319,7 +319,8 @@ fun Route.adminRoutes(
             // phone-shaped search is put in the stored form first, as sign-in does; a name or
             // business is searched as typed. The box still shows what the admin typed.
             // An account's id, as the AI reply reports page links it (row 102), is never a number.
-            val phoneShaped = search?.let { !isUuid(it) && isPhoneShaped(it) } == true
+            // The strict form: the lenient one takes "07-12-34-56-78", which must stay a number.
+            val phoneShaped = search?.let { !isCanonicalUuid(it) && isPhoneShaped(it) } == true
             val query = search?.let { if (phoneShaped) normalisePhone(it) else it }
             val page = store.users(PAGE_SIZE, offset, query, app)
             if (search != null) {

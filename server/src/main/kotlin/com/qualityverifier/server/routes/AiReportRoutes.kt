@@ -83,7 +83,7 @@ fun Route.aiReportRoutes(store: AiReportStore, auth: AuthStore) {
                 return@post call.respond(HttpStatusCode.Forbidden, ErrorResponse("wrong_app"))
             }
             val body = call.receive<AiReportDto>()
-            if (listOf(body.reportId, body.sessionId, body.messageId).any { !CANONICAL_UUID.matches(it) }) {
+            if (listOf(body.reportId, body.sessionId, body.messageId).any { !isCanonicalUuid(it) }) {
                 return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("invalid_request", "ids must be uuids"))
             }
             val replySha256 = body.replySha256?.lowercase()
@@ -126,13 +126,6 @@ fun Route.aiReportRoutes(store: AiReportStore, auth: AuthStore) {
         }
     }
 }
-
-/**
- * A uuid as PostgreSQL's `uuid` type reads it, 8-4-4-4-12 hex digits. Stricter than [isUuid]:
- * Java's UUID.fromString takes "1-1-1-1-1", which the cast in the insert would refuse with a
- * 500.
- */
-private val CANONICAL_UUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 /** A SHA-256 as ReplyTranslation.keyOf writes it: 64 lowercase hex digits. */
 private val SHA256_HEX = Regex("^[0-9a-f]{64}$")
