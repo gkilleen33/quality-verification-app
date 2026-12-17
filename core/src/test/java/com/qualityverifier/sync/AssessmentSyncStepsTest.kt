@@ -1,5 +1,9 @@
 package com.qualityverifier.sync
 
+import com.qualityverifier.data.aireports.AiReplyReports
+import com.qualityverifier.data.aireports.AiReportSend
+import com.qualityverifier.data.db.AiReplyReportEntity
+import com.qualityverifier.data.db.AiReportDao
 import com.qualityverifier.data.auth.RefreshOutcome
 import com.qualityverifier.data.auth.TokenProvider
 import com.qualityverifier.data.auth.TokenStore
@@ -60,7 +64,7 @@ class AssessmentSyncStepsTest {
     @After
     fun tearDown() = server.shutdown()
 
-    private fun sync(): AssessmentSync {
+    private fun sync(aiReports: AiReplyReports? = null): AssessmentSync {
         val tokens = TokenProvider(Tokens, { RefreshOutcome.Unavailable })
         val client = SyncClient(
             client = OkHttpClient.Builder().readTimeout(2, TimeUnit.SECONDS).build(),
@@ -89,9 +93,32 @@ class AssessmentSyncStepsTest {
             workers = workers,
             studios = studios,
             rosterEnabled = true,
+            aiReports = aiReports,
             io = Dispatchers.Unconfined,
             now = { 1_000L },
         )
+    }
+
+    @Test
+    fun `row 102 - a sync's push sends the AI reply reports waiting on the phone`() = runTest {
+        val waiting = AiReplyReportEntity(
+            id = "cccccccc-0000-4000-8000-000000000102", sessionId = "s", messageId = "m",
+            replySha256 = "a".repeat(64), reason = "wrong", shownLanguage = "en", note = null, reportedAt = 1L,
+        )
+        val pending = mutableListOf(waiting)
+        val sent = mutableListOf<String>()
+        val dao = stub<AiReportDao>(
+            "unsent" to { pending.toList() },
+            "markSent" to { pending.clear(); Unit },
+        )
+        val reports = AiReplyReports(dao, { report -> sent += report.id; AiReportSend.ACCEPTED }, now = { 1_000L })
+
+        val pushed = sync(reports).push()
+
+        assertEquals(listOf(waiting.id), sent)
+        assertTrue(pending.isEmpty())
+        // Only this harness's broken names step failed; the reports step finished.
+        assertEquals(listOf(SyncStep.PIECE_NAMES), pushed.failed)
     }
 
     @Test
