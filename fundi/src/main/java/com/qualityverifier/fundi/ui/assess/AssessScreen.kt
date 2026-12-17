@@ -648,7 +648,14 @@ private fun Conversation(
             itemsIndexed(turns, key = { _, m -> m.id }) { _, message ->
                 when {
                     message.role == Role.ASSISTANT -> Column {
-                        val marks = FundiAiTurn.of(message, aiMarks?.canReport == true)
+                        // The reply whose plan is being worked through leaves its control to
+                        // the plan card drawn just under it: one reply, one control.
+                        val marks = FundiAiTurn.of(
+                            message,
+                            parseAssistantContent(message.text),
+                            canReport = aiMarks?.canReport == true,
+                            planShown = run?.sourceMessageId == message.id,
+                        )
                         if (marks.label) AiReplyLabelFor(aiMarks, message.id, Modifier.padding(bottom = 6.dp))
                         AssistantTurn(
                             message, labels, reportLabels, showOnPhoto, details,
@@ -683,10 +690,9 @@ private fun Conversation(
             }
             run?.let {
                 item {
-                    // The plan is the words of the reply that issued it, drawn here at the end of
-                    // the conversation, so it carries that reply's label and control (v0.7.4).
+                    // The plan is the words of the reply that issued it, the last turn while it is
+                    // worked through, labelled above; the reply's control comes after the card.
                     Column {
-                        AiReplyLabelFor(aiMarks, it.sourceMessageId, Modifier.padding(bottom = 6.dp))
                         PlanCard(
                             run = it,
                             labels = reportLabels,

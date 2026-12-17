@@ -56,6 +56,7 @@ import com.qualityverifier.text.ImprovementPaging
 import com.qualityverifier.text.ImprovementRow
 import com.qualityverifier.text.PageExchange
 import com.qualityverifier.text.ReportLabels
+import com.qualityverifier.fundi.ui.assess.FundiAiTurn
 import com.qualityverifier.ui.aireports.AiReplyControlFor
 import com.qualityverifier.ui.aireports.AiReplyLabelFor
 import com.qualityverifier.ui.aireports.AiReplyMarks
@@ -186,12 +187,13 @@ fun ImprovementPage(
                     }
                 }
 
-                DetailList(finding, labels, details, onRequestDetail, aiMarks, replyId)
+                DetailList(finding, labels, details, onRequestDetail, aiMarks)
+
+                // The page's own control, at the end of what the reply wrote here; the page chat
+                // below holds other replies, each with its own.
+                replyId?.let { AiReplyControlFor(aiMarks, it) }
 
                 PageChat(row, labels, exchanges, onAsk, sending, aiMarks)
-
-                // The page's own control, at the end of what the reply wrote here.
-                replyId?.let { AiReplyControlFor(aiMarks, it) }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     val previous = ImprovementPaging.previous(position)
@@ -233,7 +235,6 @@ private fun DetailList(
     details: DetailAnswers,
     onRequestDetail: ((DetailKind, String) -> Unit)?,
     aiMarks: AiReplyMarks? = null,
-    replyId: String? = null,
 ) {
     // Saved across rotation, per improvement and button.
     var open by rememberSaveable(finding.title) { mutableStateOf(emptySet<String>()) }
@@ -276,7 +277,7 @@ private fun DetailList(
             if (isOpen) {
                 // A detail asked for and answered is a reply of its own (row 38): its label above
                 // and its control under it. One the reply's finding already held is the page's.
-                val answerReply = details.answerIds[key]?.takeIf { kind.storedIn(finding).isBlank() }
+                val answerReply = FundiAiTurn.detailReply(kind, finding, details)
                 if (text.isNotBlank() && answerReply != null) {
                     AiReplyLabelFor(aiMarks, answerReply, Modifier.padding(horizontal = 16.dp))
                 }
@@ -332,8 +333,9 @@ private fun PageChat(
                 }
             }
             val answer = exchange.answer
-            // Claude's answer is a reply of its own: its label above, its control under it.
-            val answerReply = exchange.answerId?.takeIf { answer != null }
+            // Claude's answer is a reply of its own: its label above, its control under it. A
+            // correction with no words here is drawn in the conversation, with its own pair.
+            val answerReply = exchange.answerId?.takeIf { !answer.isNullOrBlank() }
             answerReply?.let { AiReplyLabelFor(aiMarks, it) }
             when {
                 answer != null -> Text(answer, style = MaterialTheme.typography.bodyLarge)
