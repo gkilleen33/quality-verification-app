@@ -129,7 +129,8 @@ class ImprovementListTest {
         val key = ImprovementKey(2, "Sand the top's front edge smooth")
         assertEquals(
             listOf(
-                PageExchange("u2", "Can I use a scraper?", "Yes, a card scraper works on that edge."),
+                // The answer's reply, which its "Report a problem" reports (row 102).
+                PageExchange("u2", "Can I use a scraper?", "Yes, a card scraper works on that edge.", answerId = "a2"),
                 PageExchange("u3", "And then oil?", null),
             ),
             pages.byImprovement[key],

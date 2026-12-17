@@ -77,11 +77,14 @@ data class DetailKey(val kind: DetailKind, val title: String)
  * @property pending requests sent and not yet answered.
  * @property hidden message ids the conversation list leaves out, because the finding shows
  *   them instead: each request, and each answer that is only the detail.
+ * @property answerIds each answer in [answers], by the message id of the reply that holds it:
+ *   the reply a "Report a problem" under that answer reports (v0.7.4, row 102).
  */
 data class DetailAnswers(
     val answers: Map<DetailKey, String> = emptyMap(),
     val pending: Set<DetailKey> = emptySet(),
     val hidden: Set<String> = emptySet(),
+    val answerIds: Map<DetailKey, String> = emptyMap(),
 ) {
     companion object {
         val NONE = DetailAnswers()
@@ -101,6 +104,7 @@ fun detailAnswersOf(messages: List<ChatMessage>): DetailAnswers {
     val answers = mutableMapOf<DetailKey, String>()
     val pending = mutableSetOf<DetailKey>()
     val hidden = mutableSetOf<String>()
+    val answerIds = mutableMapOf<DetailKey, String>()
     messages.forEachIndexed { index, message ->
         if (message.role != Role.USER || !message.composed) return@forEachIndexed
         val (kind, title) = DetailKind.parse(message.text) ?: return@forEachIndexed
@@ -116,7 +120,8 @@ fun detailAnswersOf(messages: List<ChatMessage>): DetailAnswers {
         if (onlyProse) {
             hidden += reply.id
             answers[key] = markdownToPlainText(content.displayProse).trim()
+            answerIds[key] = reply.id
         }
     }
-    return DetailAnswers(answers, pending, hidden)
+    return DetailAnswers(answers, pending, hidden, answerIds)
 }

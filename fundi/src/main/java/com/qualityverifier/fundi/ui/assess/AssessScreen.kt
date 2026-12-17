@@ -86,6 +86,12 @@ import com.qualityverifier.text.ReplyChip
 import com.qualityverifier.text.replyChips
 import com.qualityverifier.text.translatedConversation
 import com.qualityverifier.text.translatedRun
+import com.qualityverifier.data.aireports.AiReplyReports
+import com.qualityverifier.text.AiReplyLabels
+import com.qualityverifier.ui.aireports.AiReplyControlFor
+import com.qualityverifier.ui.aireports.AiReplyLabelFor
+import com.qualityverifier.ui.aireports.AiReplyMarks
+import com.qualityverifier.ui.aireports.ReportProblemSheet
 import com.qualityverifier.ui.capture.CaptureScreen
 import com.qualityverifier.ui.photo.PhotoMark
 import com.qualityverifier.ui.photo.PhotoViewer
@@ -178,6 +184,28 @@ fun AssessScreen(
     val shownMessages = remember(messages, shownTranslations) {
         translatedConversation(messages, shownTranslations).messages
     }
+
+    // Row 103's label and row 102's control on each reply Claude wrote (v0.7.4), in the language
+    // each reply is shown in (row 29). Every assessment on this phone is the account's own, so the
+    // control shows wherever the label does. A report names the reply by its stored text, never a
+    // translation's. Screen elements only: nothing here writes a message.
+    val reportedReplies by remember(sessionId) { container.aiReplyReports.reportedIn(sessionId) }
+        .collectAsState(initial = emptySet())
+    // Each reply's name in a report: the hash of its stored text, which a sync that rewrites the
+    // conversation under the server's ids leaves alone. The sheet is held by it for that reason.
+    val replyHashes = remember(messages) {
+        messages.filter { it.role == Role.ASSISTANT }.associate { it.id to AiReplyReports.keyOf(it.text) }
+    }
+    var reportingHash by rememberSaveable { mutableStateOf<String?>(null) }
+    val aiLanguageOf: (String) -> AssessmentLanguage = { id ->
+        FundiAiTurn.shownLanguage(id, shownTranslations, shownLanguage, language)
+    }
+    val aiMarks = AiReplyMarks(
+        labelsFor = { id -> AiReplyLabels.forLanguage(aiLanguageOf(id).code) },
+        isReported = { id -> replyHashes[id]?.let { it in reportedReplies } == true },
+        canReport = true,
+        onReport = { id -> reportingHash = replyHashes[id] },
+    )
 
     var stage by remember { mutableStateOf(Stage.LOADING) }
     // The earlier physical test the maker went Back to, or null for the first one still
@@ -442,6 +470,7 @@ fun AssessScreen(
                 reviewHelpful = reviewHelpful,
                 onAnswerHelpful = viewModel::answerReviewHelpful,
                 backLabel = backLabel,
+                aiMarks = aiMarks,
             )
         }
 
@@ -451,6 +480,24 @@ fun AssessScreen(
                 initialIndex = viewingIndex,
                 labels = shownReportLabels,
                 onClose = { viewing = null; marked = null },
+            )
+        }
+    }
+
+    // Row 102's sheet, over the conversation or an improvement page, found again by the reply's
+    // text, so a sync rewriting the conversation while it is open does not close it.
+    reportingHash?.let { hash ->
+        val reply = messages.firstOrNull { it.role == Role.ASSISTANT && replyHashes[it.id] == hash }
+        if (reply == null) {
+            LaunchedEffect(hash) { reportingHash = null }
+        } else {
+            val shownIn = aiLanguageOf(reply.id)
+            ReportProblemSheet(
+                labels = AiReplyLabels.forLanguage(shownIn.code),
+                onSubmit = { reason, note ->
+                    container.aiReplyReports.report(sessionId, reply.id, reply.text, reason, shownIn.code, note)
+                },
+                onDismiss = { reportingHash = null },
             )
         }
     }
@@ -510,6 +557,8 @@ private fun Conversation(
     onAnswerHelpful: (Boolean) -> Unit,
     /** Where the phone's Back goes from here, by name (row 80); null draws no Back bar. */
     backLabel: String? = null,
+    /** Row 103's label and row 102's control on each reply (v0.7.4); null for none. */
+    aiMarks: AiReplyMarks? = null,
 ) {
     // The conversation as drawn (row 29): each translated reply in its original's place, and
     // the app's turns naming each improvement by its shown title, so everything below pairs
@@ -598,7 +647,9 @@ private fun Conversation(
         ) {
             itemsIndexed(turns, key = { _, m -> m.id }) { _, message ->
                 when {
-                    message.role == Role.ASSISTANT ->
+                    message.role == Role.ASSISTANT -> Column {
+                        val marks = FundiAiTurn.of(message, aiMarks?.canReport == true)
+                        if (marks.label) AiReplyLabelFor(aiMarks, message.id, Modifier.padding(bottom = 6.dp))
                         AssistantTurn(
                             message, labels, reportLabels, showOnPhoto, details,
                             requestDetail.takeIf { message.id == latestDiagnosisId }
@@ -606,6 +657,8 @@ private fun Conversation(
                             pages = pages,
                             onOpenImprovement = { position -> onOpenPage(message.id, position) },
                         )
+                        if (marks.control) AiReplyControlFor(aiMarks, message.id)
+                    }
                     // Written by the app on the maker's behalf. The model reads every
                     // word; the maker sees what they did — which purpose, which photos —
                     // rather than the app printing its own prompt back at them.
@@ -630,13 +683,19 @@ private fun Conversation(
             }
             run?.let {
                 item {
-                    PlanCard(
-                        run = it,
-                        labels = reportLabels,
-                        onRetakeShot = onRetakeShot,
-                        onChangeAnswer = onChangeAnswer,
-                        onOpenShot = { index -> it.shots[index]?.let(onOpenPhoto) },
-                    )
+                    // The plan is the words of the reply that issued it, drawn here at the end of
+                    // the conversation, so it carries that reply's label and control (v0.7.4).
+                    Column {
+                        AiReplyLabelFor(aiMarks, it.sourceMessageId, Modifier.padding(bottom = 6.dp))
+                        PlanCard(
+                            run = it,
+                            labels = reportLabels,
+                            onRetakeShot = onRetakeShot,
+                            onChangeAnswer = onChangeAnswer,
+                            onOpenShot = { index -> it.shots[index]?.let(onOpenPhoto) },
+                        )
+                        AiReplyControlFor(aiMarks, it.sourceMessageId)
+                    }
                 }
             }
         }
@@ -725,6 +784,8 @@ private fun Conversation(
             onFinish = { onFinishList(replyId) },
             onClose = onClosePage,
             statusRows = { TurnStatusRows(error, unanswered, onRetry, onDismissError) },
+            aiMarks = aiMarks,
+            replyId = replyId,
         )
     }
 
