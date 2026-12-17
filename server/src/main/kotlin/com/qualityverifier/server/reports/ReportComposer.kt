@@ -19,6 +19,7 @@ import com.qualityverifier.domain.WorkPart
 import com.qualityverifier.server.db.ReportPiece
 import com.qualityverifier.server.db.ReportSession
 import com.qualityverifier.server.db.ReportWorker
+import com.qualityverifier.text.AiReplyLabels
 import com.qualityverifier.text.ReportLabels
 import com.qualityverifier.text.parseAssistantContent
 import com.qualityverifier.text.writesConsequences
@@ -275,6 +276,7 @@ class ReportComposer {
         val record = Record()
         val blocks = mutableListOf<ReportBlock>()
         blocks += HeadingBlock(pdf.title(ReportKind.WORKER_WORK, input.workerName), level = 1)
+        blocks += aiLabel(labels)
         input.makerName?.let { blocks += TextBlock(pdf.madeBy(it)) }
         blocks += TextBlock(pdf.madeOn(day(input.madeAt)))
         record.names += input.workerName
@@ -356,6 +358,7 @@ class ReportComposer {
         val pieceName = pieceName(input.piece, labels)
         val blocks = mutableListOf<ReportBlock>()
         blocks += HeadingBlock(pdf.title(ReportKind.CUSTOMER), level = 1)
+        blocks += aiLabel(labels)
         blocks += LineBlock(pdf.piece, pieceName)
         blocks += TextBlock(pdf.madeOn(day(input.madeAt)))
 
@@ -510,6 +513,7 @@ class ReportComposer {
         val pdf = labels.pdf
         val blocks = mutableListOf<ReportBlock>()
         blocks += HeadingBlock(pdf.kaguaTitle, level = 1)
+        blocks += aiLabel(labels)
         blocks += LineBlock(pdf.item, ItemType.fromId(session.itemTypeId)?.let(labels::itemName) ?: session.itemTypeId)
         blocks += TextBlock(pdf.assessmentOf(day(session.createdAt)))
         if (verdict == null) {
@@ -555,6 +559,7 @@ class ReportComposer {
         val pdf = labels.pdf
         val blocks = mutableListOf<ReportBlock>()
         blocks += HeadingBlock(pdf.title(kind), level = 1)
+        blocks += aiLabel(labels)
         blocks += LineBlock(pdf.piece, pieceName(input.piece, labels))
         input.makerName?.let { blocks += TextBlock(pdf.madeBy(it)) }
         blocks += TextBlock(pdf.madeOn(day(input.madeAt)))
@@ -717,6 +722,14 @@ class ReportComposer {
      * The language of the newest verdict that declared one, else English: one language for
      * the whole report, since its headings cannot change half way down.
      */
+    /**
+     * Row 103's label (v0.7.4), under every report's title, in the report's language: every
+     * report prints problems and verdicts Claude wrote. The same words as the apps' label
+     * (AiReplyLabels), so the PDF, the link's download and the in-app preview say what the
+     * screens say.
+     */
+    private fun aiLabel(labels: ReportLabels): NoteBlock = NoteBlock(AiReplyLabels.forLanguage(labels.code).aiLabel)
+
     private fun labelsFor(assessments: List<ReportAssessment>): ReportLabels =
         ReportLabels.forLanguage(assessments.lastOrNull { it.verdictLanguage != null }?.verdictLanguage)
 
