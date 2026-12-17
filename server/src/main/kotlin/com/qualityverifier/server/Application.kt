@@ -71,6 +71,9 @@ import com.qualityverifier.server.db.TranslationStore
 import com.qualityverifier.server.chat.ReplyTranslator
 import com.qualityverifier.server.routes.translationRoutes
 import com.qualityverifier.server.routes.helpfulRoutes
+import com.qualityverifier.server.db.AiReportStore
+import com.qualityverifier.server.db.PostgresAiReportStore
+import com.qualityverifier.server.routes.aiReportRoutes
 import com.qualityverifier.server.db.PostgresAuthStore
 import com.qualityverifier.domain.Audience
 import com.qualityverifier.server.routes.ErrorResponse
@@ -170,6 +173,7 @@ fun main() {
             fundiEffort = config.fundiEffort,
             details = PostgresDetailAnswerStore(database.source),
             translations = PostgresTranslationStore(database.source),
+            aiReports = PostgresAiReportStore(database.source),
         )
     } else {
         log.warn("Chat is disabled: needs a database and KAGUA_ANTHROPIC_API_KEY.")
@@ -345,6 +349,19 @@ internal fun carriesMoneyRecords(path: String): Boolean {
     return decoded.startsWith(MPESA_PATH_PREFIX) || decoded.startsWith(TRACKER_PATH_PREFIX)
 }
 
+/** The AI reply report route (V48, row 102). Its body carries a note a person typed. */
+internal const val AI_REPORT_PATH = "/v1/ai-reports"
+
+/**
+ * Whether [path] reaches the AI reply report route, whose body holds a free-text note that may
+ * name somebody, and so must not reach a log through a parser's or the database's message.
+ * Decoded first, as [carriesMoneyRecords] is; one that will not decode is treated as it.
+ */
+internal fun carriesReportNotes(path: String): Boolean {
+    val decoded = runCatching { path.decodeURLPart() }.getOrNull() ?: return true
+    return decoded.startsWith(AI_REPORT_PATH)
+}
+
 /** Bundled so the module signature does not grow a parameter per collaborator. */
 class Auth(val store: AuthStore, val accessTokens: AccessTokens)
 
@@ -465,6 +482,12 @@ class Chat(
     val details: DetailAnswerStore? = null,
     /** Fundi Bora's English and Kiswahili switch (V41, row 29). Null mounts no route. */
     val translations: TranslationStore? = null,
+    /**
+     * "Report a problem" under a reply Claude wrote, in both apps (V48, row 102). Here because
+     * a report is about a reply this bundle's routes stored; it never reaches a request. Null
+     * mounts no route.
+     */
+    val aiReports: AiReportStore? = null,
 )
 
 @Serializable
@@ -562,7 +585,8 @@ fun Application.module(
             // upload holds counterparties' numbers and names, which must never reach a log.
             // So those paths log only the kind of failure.
             val path = call.request.path()
-            if (carriesMoneyRecords(path)) {
+            // The same for an AI reply report, whose note is free text a person typed (row 102).
+            if (carriesMoneyRecords(path) || carriesReportNotes(path)) {
                 log.warn("Unreadable request on {}: {}", path, cause.javaClass.simpleName)
             } else {
                 log.warn("Unreadable request on {}: {}", loggablePath(path), cause.message)
@@ -576,10 +600,10 @@ fun Application.module(
 
         exception<Throwable> { call, cause ->
             val path = call.request.path()
-            if (carriesMoneyRecords(path)) {
+            if (carriesMoneyRecords(path) || carriesReportNotes(path)) {
                 // A database error's message quotes the statement's values or the row it
-                // refused: amounts, codes, comments. The kind and the SQL state say what
-                // broke without them.
+                // refused: amounts, codes, comments, a report's note. The kind and the SQL
+                // state say what broke without them.
                 val state = (cause as? SQLException)?.sqlState?.let { " (SQL state $it)" }.orEmpty()
                 log.error("Unhandled failure on {}: {}{}", path, cause.javaClass.name, state)
             } else {
@@ -633,6 +657,8 @@ fun Application.module(
             it.translations?.let { stored ->
                 translationRoutes(ReplyTranslator(it.store, stored, it.claude, it.prompts), auth.store)
             }
+            // "Report a problem" under a reply Claude wrote (V48, row 102). Never read for a request.
+            it.aiReports?.let { reports -> aiReportRoutes(reports, auth.store) }
         }
 
         // Also behind auth, but deliberately not inside the `chat` block: the setup

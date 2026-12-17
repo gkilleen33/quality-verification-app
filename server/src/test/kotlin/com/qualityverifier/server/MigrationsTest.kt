@@ -124,6 +124,8 @@ class MigrationsTest {
         "fundi_detail_answers" to "answer_text",
         // V41: a reply's translation into the other language (row 29).
         "message_translations" to "translated_text",
+        // V48: the note on an AI reply report, free text a person typed (row 102).
+        "ai_reply_reports" to "note",
     )
 
     /**
@@ -568,6 +570,44 @@ class MigrationsTest {
         val script = File("../tools/reapply-deletions.sh").readText()
         assertTrue("the restore step does not call V47's function", script.contains("delete_tracker_records("))
         assertTrue("the restore step does not call anonymise_user", script.contains("anonymise_user("))
+    }
+
+    /**
+     * The store's insert carries the access checks (row 102): the account's own session, not
+     * deleted on the phone, and a message Claude wrote. V48's self-test runs the same statement
+     * in the deploy rehearsal, so the two are held together here, as row 53's are. The binds are
+     * the self-test's variables, in the order the store sets them.
+     */
+    @Test
+    fun `row 102 - the store reports by the statement V48 tests`() {
+        val text = sqlOf(files.first { it.name == "V48__ai_reply_reports.sql" }).lowercase()
+        val binds = ArrayDeque(
+            listOf("report_one", "'fundi'", "'wrong'", "'sw'", "'self-test note'", "session", "fundi_user", "reply"),
+        )
+        val store = com.qualityverifier.server.db.PostgresAiReportStore.INSERT_REPORT
+            .replace(Regex("""\?""")) { binds.removeFirst() }
+            .replace(Regex("""\s+"""), " ").lowercase()
+        assertTrue("every bind has a value", binds.isEmpty())
+        assertTrue("V48's self-test does not run the store's statement: $store", text.contains("$store;"))
+    }
+
+    /** V48 copies V43's anonymise_user and adds exactly one statement (row 102). */
+    @Test
+    fun `row 102 - V48's anonymise_user is V43's plus the one statement on the notes`() {
+        fun definition(name: String) = files.first { it.name == name }.readText()
+            .substringAfter("CREATE OR REPLACE FUNCTION anonymise_user").substringBefore("\n$$;")
+        val v43 = definition("V43__fundi_shop_sign_in.sql")
+        val v48 = definition("V48__ai_reply_reports.sql")
+        val added = """
+            |    -- The notes on the AI reply reports this account sent (V48): free text a person typed,
+            |    -- which may name somebody. The rows stay, with their reason, language, reply and time.
+            |    UPDATE ai_reply_reports SET
+            |        note = NULL
+            |    WHERE user_id = target;
+            |
+            |""".trimMargin()
+        assertTrue("V48 lacks the statement on the notes", v48.contains(added))
+        assertEquals("V48's anonymise_user differs from V43's by more than the one statement", v43, v48.replace(added, ""))
     }
 
     @Test
