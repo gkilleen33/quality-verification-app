@@ -42,8 +42,8 @@ android {
         applicationId = "com.qualityverifier.fundibora"
         minSdk = 24
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.7.3"
+        versionCode = 12
+        versionName = "0.7.4"
 
         // The same backend as Kagua, which is the whole architecture — one server, one
         // database, two apps. Compiled in, as it is there.
