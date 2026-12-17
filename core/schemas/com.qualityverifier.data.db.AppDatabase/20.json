@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 20,
-    "identityHash": "643026a07aca16e02b252294cc208bb4",
+    "identityHash": "8fc68c81d27f5b231971e3d5409536b3",
     "entities": [
       {
         "tableName": "sessions",
@@ -748,20 +748,21 @@
         },
         "indices": [
           {
-            "name": "index_ai_reply_reports_messageId",
+            "name": "index_ai_reply_reports_sessionId_replySha256",
             "unique": true,
             "columnNames": [
-              "messageId"
+              "sessionId",
+              "replySha256"
             ],
             "orders": [],
-            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_ai_reply_reports_messageId` ON `${TABLE_NAME}` (`messageId`)"
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_ai_reply_reports_sessionId_replySha256` ON `${TABLE_NAME}` (`sessionId`, `replySha256`)"
           }
         ]
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '643026a07aca16e02b252294cc208bb4')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '8fc68c81d27f5b231971e3d5409536b3')"
     ]
   }
 }

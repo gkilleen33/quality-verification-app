@@ -372,8 +372,9 @@ abstract class AppDatabase : RoomDatabase() {
         /**
          * Kagua and Fundi Bora v0.7.4 (server V48, row 102): the reports of a problem with a reply
          * Claude wrote, kept until the server accepts them, and the unique index that holds one
-         * per reply. Empty on an existing phone, which reads as it did: nothing reported. Written
-         * as Room exports them (schema 20), so a migrated table and a fresh one are the same.
+         * per reply, by session and text hash. Empty on an existing phone, which reads as it did:
+         * nothing reported. Written as Room exports them (schema 20), so a migrated table and a
+         * fresh one are the same.
          */
         val MIGRATION_19_20 = object : Migration(19, 20) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -384,8 +385,8 @@ abstract class AppDatabase : RoomDatabase() {
                         "PRIMARY KEY(`id`))"
                 )
                 db.execSQL(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_ai_reply_reports_messageId` " +
-                        "ON `ai_reply_reports` (`messageId`)"
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_ai_reply_reports_sessionId_replySha256` " +
+                        "ON `ai_reply_reports` (`sessionId`, `replySha256`)"
                 )
             }
         }

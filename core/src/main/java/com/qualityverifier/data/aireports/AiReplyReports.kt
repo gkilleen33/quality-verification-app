@@ -5,6 +5,7 @@ import com.qualityverifier.data.db.AiReportDao
 import com.qualityverifier.domain.AiReplyReports as Rules
 import com.qualityverifier.domain.AiReportReason
 import com.qualityverifier.text.ReplyTranslation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.UUID
@@ -42,14 +43,17 @@ class AiReplyReports(
     private val now: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { UUID.randomUUID().toString() },
 ) {
-    /** The ids of [sessionId]'s replies reported from this phone, sent or waiting. */
+    /**
+     * The replies of [sessionId] reported from this phone, sent or waiting, each by [keyOf] its
+     * original text: a reply keeps its text when a sync rewrites it under the server's id.
+     */
     fun reportedIn(sessionId: String): Flow<Set<String>> = dao.reportedIn(sessionId).map { it.toSet() }
 
     /**
      * Records a report on the reply [messageId] of [sessionId], whose original text is
      * [originalText] (never a translation: the server knows the reply by its own words), shown
      * in [shownLanguage], then tries to send it. A reply this phone already reported is not
-     * reported twice, and answers as sent.
+     * reported twice: it answers as sent, or as saved while that report still waits.
      */
     suspend fun report(
         sessionId: String,
@@ -59,17 +63,20 @@ class AiReplyReports(
         shownLanguage: String,
         note: String?,
     ): AiReportResult {
+        val hash = keyOf(originalText)
+        dao.findFor(sessionId, hash)?.let { return it.asResult() }
         val entity = AiReplyReportEntity(
             id = newId(),
             sessionId = sessionId,
             messageId = messageId,
-            replySha256 = ReplyTranslation.keyOf(originalText),
+            replySha256 = hash,
             reason = reason.id,
             shownLanguage = shownLanguage.takeIf { it in Rules.shownLanguages } ?: Rules.shownLanguages.first(),
             note = Rules.normaliseNote(note)?.let(::fitted),
             reportedAt = now(),
         )
-        if (dao.insert(entity) == -1L) return AiReportResult.SENT
+        // Two sheets on one reply at once: the other was stored first.
+        if (dao.insert(entity) == -1L) return dao.findFor(sessionId, hash)?.asResult() ?: AiReportResult.SAVED
         return when (sendOne(entity)) {
             AiReportSend.ACCEPTED -> AiReportResult.SENT
             AiReportSend.REFUSED -> AiReportResult.REFUSED
@@ -89,9 +96,21 @@ class AiReplyReports(
     /** Whether no report is still waiting to be sent, for the sync's report. */
     suspend fun allSent(): Boolean = dao.unsent().isEmpty()
 
-    /** One send, and what it leaves on the phone. */
+    private fun AiReplyReportEntity.asResult(): AiReportResult =
+        if (sentAt != null) AiReportResult.SENT else AiReportResult.SAVED
+
+    /**
+     * One send, and what it leaves on the phone. A failure the client did not answer for, such as
+     * a body that would not encode, keeps the report: it is on the phone and goes at the next sync.
+     */
     private suspend fun sendOne(report: AiReplyReportEntity): AiReportSend {
-        val outcome = api?.send(report) ?: AiReportSend.UNREACHABLE
+        val outcome = try {
+            api?.send(report) ?: AiReportSend.UNREACHABLE
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AiReportSend.UNREACHABLE
+        }
         when (outcome) {
             AiReportSend.ACCEPTED -> dao.markSent(report.id, now())
             AiReportSend.REFUSED -> dao.delete(report.id)
@@ -112,5 +131,8 @@ class AiReplyReports(
          * came from the server, so a 404 that lasts this long means the server cannot match it.
          */
         const val GIVE_UP_AFTER_MILLIS = 30L * 24 * 60 * 60 * 1000
+
+        /** A reply's name in a report and in [reportedIn]: the SHA-256 of its original text. */
+        fun keyOf(originalText: String): String = ReplyTranslation.keyOf(originalText)
     }
 }

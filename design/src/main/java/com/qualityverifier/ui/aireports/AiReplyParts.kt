@@ -55,6 +55,7 @@ import com.qualityverifier.ui.parts.Parts
 import com.qualityverifier.ui.parts.PrimaryButton
 import com.qualityverifier.ui.parts.RadioCircle
 import com.qualityverifier.ui.parts.StatusKind
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -193,7 +194,18 @@ fun ReportProblemSheet(
                 if (reason != null && state.phase != ReportSheetState.Phase.SENDING) {
                     val note = state.note
                     state = state.sending()
-                    scope.launch { state = state.after(onSubmit(reason, note)) }
+                    scope.launch {
+                        // Anything unexpected (the phone's database refusing the write, say) is
+                        // shown as the failure it is, with Send ready again, never a crash.
+                        val result = try {
+                            onSubmit(reason, note)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            AiReportResult.REFUSED
+                        }
+                        state = state.after(result)
+                    }
                 }
             },
         )

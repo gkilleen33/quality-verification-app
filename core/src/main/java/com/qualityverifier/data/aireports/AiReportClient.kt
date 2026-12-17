@@ -13,6 +13,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
 
 /** What the server made of one report (row 102), as the phone acts on it. */
 enum class AiReportSend {
@@ -24,7 +25,8 @@ enum class AiReportSend {
 
     /**
      * No answer (no connection, no token), the server failing (5xx), this build below the
-     * minimum (426), or terms to agree to first. Kept for the next sync.
+     * minimum (426), terms to agree to first, a 401 after the refresh, or a proxy's 408 or 429.
+     * Kept for the next sync.
      */
     UNREACHABLE,
 
@@ -77,12 +79,19 @@ class AiReportClient(
                 replySha256 = report.replySha256,
             ),
         ).toRequestBody(JSON)
-        http.send { token ->
-            Request.Builder().url(baseUrl + "v1/ai-reports")
-                .addHeader("Authorization", "Bearer $token").post(body).build()
-        }?.use { response ->
-            outcomeOf(response.code) { response.peekBody(512).string() }
-        } ?: AiReportSend.UNREACHABLE
+        // Reading a 403's body can fail as the connection drops, after AuthenticatedHttp's own
+        // catch: kept, as any other failure to hear the answer is.
+        try {
+            http.send { token ->
+                Request.Builder().url(baseUrl + "v1/ai-reports")
+                    .addHeader("Authorization", "Bearer $token").post(body).build()
+            }?.use { response ->
+                outcomeOf(response.code) { response.peekBody(512).string() }
+            } ?: AiReportSend.UNREACHABLE
+        } catch (e: IOException) {
+            Log.i(TAG, "AI reply report answer not read: ${e.javaClass.simpleName}")
+            AiReportSend.UNREACHABLE
+        }
     }
 
     companion object {
@@ -102,6 +111,8 @@ class AiReportClient(
             // 401 after the refresh: the account is signed out or gone; a later sign-in of
             // another account clears the table, and the push at sign-out has had its try.
             code == 401 -> AiReportSend.UNREACHABLE
+            // A proxy's "too slow" or "too many": try again later. The route sends neither.
+            code == 408 || code == 429 -> AiReportSend.UNREACHABLE
             code in 400..499 -> {
                 Log.w(TAG, "Server refused an AI reply report ($code); dropping it")
                 AiReportSend.REFUSED

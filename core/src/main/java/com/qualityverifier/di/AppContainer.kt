@@ -304,9 +304,18 @@ class AppContainer(
     /** A tester's "Was this review helpful?" after a Fundi Bora verdict (V36). */
     val reviewAnswers: ReviewAnswers = ReviewAnswers(database.sessionDao(), syncClient)
 
-    /** "Report a problem" under a reply Claude wrote, in both apps (V48, row 102). */
-    val aiReplyReports: AiReplyReports =
-        AiReplyReports(database.aiReportDao(), AiReportClient(httpClient, tokenProvider, baseUrl, json))
+    /**
+     * "Report a problem" under a reply Claude wrote, in both apps (V48, row 102). Its own call
+     * limit, unlike [httpClient]'s minutes for Claude: the sheet waits on the send, and a stalled
+     * one is better kept for the next sync after [REPORT_SEND_SECONDS] than watched for minutes.
+     */
+    val aiReplyReports: AiReplyReports = AiReplyReports(
+        database.aiReportDao(),
+        AiReportClient(
+            httpClient.newBuilder().callTimeout(REPORT_SEND_SECONDS, TimeUnit.SECONDS).build(),
+            tokenProvider, baseUrl, json,
+        ),
+    )
 
     val assessmentSync: AssessmentSync = AssessmentSync(
         client = syncClient,
@@ -589,6 +598,9 @@ class AppContainer(
 
         /** Each request in that push, end to end. */
         const val PUSH_CALL_SECONDS = 10L
+
+        /** An AI reply report sent from its sheet, end to end (row 102). */
+        const val REPORT_SEND_SECONDS = 20L
 
         /** A report download, end to end. See [reports]. */
         const val REPORT_CALL_SECONDS = 150L

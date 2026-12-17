@@ -33,7 +33,7 @@ class AiReplyReportsTest {
         val result = reports.report(SESSION, REPLY, REPLY_TEXT, AiReportReason.WRONG, "sw", "  glue on a loose joint  ")
 
         assertEquals(AiReportResult.SAVED, result)
-        assertEquals(setOf(REPLY), reports.reportedIn(SESSION).first())
+        assertEquals(setOf(AiReplyReports.keyOf(REPLY_TEXT)), reports.reportedIn(SESSION).first())
         assertEquals(1, dao.rows.size)
         assertNull(dao.rows.single().sentAt)
         assertTrue(!reports.allSent())
@@ -63,7 +63,7 @@ class AiReplyReportsTest {
         assertEquals("still kept after a second 404", 1, dao.rows.size)
         assertEquals(1, reports.push())
         assertTrue(reports.allSent())
-        assertEquals(setOf(REPLY), reports.reportedIn(SESSION).first())
+        assertEquals(setOf(AiReplyReports.keyOf(REPLY_TEXT)), reports.reportedIn(SESSION).first())
     }
 
     @Test
@@ -105,6 +105,32 @@ class AiReplyReportsTest {
         assertEquals(1, api.sent.size)
     }
 
+    @Test
+    fun `row 102 - a reply stays Reported when a sync rewrites it under the server's id`() = runTest {
+        // A sync that finds the server's copy newer writes the conversation again under the
+        // server's ids; the reply keeps its text, which is what a report is keyed by.
+        val dao = MemoryDao()
+        val api = Answers(AiReportSend.UNREACHABLE)
+        val reports = AiReplyReports(dao, api)
+        reports.report(SESSION, REPLY, REPLY_TEXT, AiReportReason.WRONG, "en", null)
+
+        val serverId = "dddddddd-0000-4000-8000-000000000102"
+        assertTrue(AiReplyReports.keyOf(REPLY_TEXT) in reports.reportedIn(SESSION).first())
+        // The same reply under its new id is not reported twice, and says the report still waits.
+        assertEquals(AiReportResult.SAVED, reports.report(SESSION, serverId, REPLY_TEXT, AiReportReason.OFFENSIVE, "en", null))
+        assertEquals(1, dao.rows.size)
+        assertEquals(1, api.sent.size)
+    }
+
+    @Test
+    fun `row 102 - a send that throws keeps the report for the next sync`() = runTest {
+        val dao = MemoryDao()
+        val reports = AiReplyReports(dao, { throw IllegalStateException("will not encode") })
+
+        assertEquals(AiReportResult.SAVED, reports.report(SESSION, REPLY, REPLY_TEXT, AiReportReason.OTHER, "en", null))
+        assertEquals(1, dao.rows.size)
+    }
+
     // ---------------------------------------------------------------- harness
 
     /** The server's answers, in order; the last repeats. */
@@ -117,19 +143,25 @@ class AiReplyReportsTest {
         }
     }
 
-    /** Room's rules in memory: a unique reply (IGNORE answers -1), sent marks, deletes. */
+    /** Room's rules in memory: a unique (session, hash) (IGNORE answers -1), sent marks, deletes. */
     private class MemoryDao : AiReportDao {
         private val table = MutableStateFlow<List<AiReplyReportEntity>>(emptyList())
         val rows: List<AiReplyReportEntity> get() = table.value
 
         override suspend fun insert(report: AiReplyReportEntity): Long {
-            if (table.value.any { it.id == report.id || it.messageId == report.messageId }) return -1
+            val taken = table.value.any {
+                it.id == report.id || (it.sessionId == report.sessionId && it.replySha256 == report.replySha256)
+            }
+            if (taken) return -1
             table.value = table.value + report
             return table.value.size.toLong()
         }
 
         override fun reportedIn(sessionId: String): Flow<List<String>> =
-            table.map { rows -> rows.filter { it.sessionId == sessionId }.map { it.messageId } }
+            table.map { rows -> rows.filter { it.sessionId == sessionId }.map { it.replySha256 } }
+
+        override suspend fun findFor(sessionId: String, replySha256: String): AiReplyReportEntity? =
+            table.value.firstOrNull { it.sessionId == sessionId && it.replySha256 == replySha256 }
 
         override suspend fun unsent(): List<AiReplyReportEntity> =
             table.value.filter { it.sentAt == null }.sortedBy { it.reportedAt }

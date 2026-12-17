@@ -19,13 +19,15 @@ import kotlinx.coroutines.flow.Flow
  * records nothing new. [messageId] is this phone's id for the reply, which is the server's only
  * for a reply the phone downloaded; [replySha256] is the SHA-256 of the reply's original text
  * (ReplyTranslation.keyOf), by which the server finds the rest. One report per reply on this
- * phone, as the server keeps one per account per reply.
+ * phone, as the server keeps one per account per reply: keyed by the session and the hash, not
+ * by [messageId], because a sync that finds the server's copy newer rewrites the conversation
+ * under the server's ids, and the text, unlike the id, survives that.
  *
  * Never part of the conversation: nothing here writes a message, so a report cannot reach Claude.
  */
 @Entity(
     tableName = "ai_reply_reports",
-    indices = [Index(value = ["messageId"], unique = true)],
+    indices = [Index(value = ["sessionId", "replySha256"], unique = true)],
 )
 data class AiReplyReportEntity(
     @PrimaryKey val id: String,
@@ -48,9 +50,13 @@ interface AiReportDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(report: AiReplyReportEntity): Long
 
-    /** The replies of [sessionId] reported from this phone, sent or waiting. */
-    @Query("SELECT messageId FROM ai_reply_reports WHERE sessionId = :sessionId")
+    /** The hashes of [sessionId]'s replies reported from this phone, sent or waiting. */
+    @Query("SELECT replySha256 FROM ai_reply_reports WHERE sessionId = :sessionId")
     fun reportedIn(sessionId: String): Flow<List<String>>
+
+    /** This phone's report on the reply of [sessionId] with text hash [replySha256], or null. */
+    @Query("SELECT * FROM ai_reply_reports WHERE sessionId = :sessionId AND replySha256 = :replySha256")
+    suspend fun findFor(sessionId: String, replySha256: String): AiReplyReportEntity?
 
     @Query("SELECT * FROM ai_reply_reports WHERE sentAt IS NULL ORDER BY reportedAt")
     suspend fun unsent(): List<AiReplyReportEntity>

@@ -63,8 +63,9 @@ data class AiReportReceipt(val reportId: String, val status: String)
  * - 422 for a reason, language or note the server does not take, or a message the user wrote
  *   (`not_a_reply`); the phone drops the report, as for a 403;
  * - beside those the specification gave: 400 for an id that is not a uuid or a hash that is not
- *   SHA-256, 401 for an account that is gone, and 409 `report_id_taken` for a report id another
- *   account's report has. The phone drops each of these too.
+ *   SHA-256, and 409 `report_id_taken` for a report id another account's report has, which the
+ *   phone drops; and 401 for an account that is gone, which the phone keeps, as it keeps work
+ *   for any sign-in that may come back.
  *
  * Nothing here reaches Claude, the stored conversation, or a log line: the note is free text,
  * and Application's error handlers log only the kind of failure on this path.

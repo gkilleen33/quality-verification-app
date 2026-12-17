@@ -192,7 +192,8 @@ class RoomMigrationTest {
         // The CREATE TABLE as Room exported it, so the migrated table and a fresh one are the
         // same statement; Room's identity hash would otherwise refuse the database.
         assertEquals(createSql(20, "ai_reply_reports").replace("\${TABLE_NAME}", "ai_reply_reports"), statements[0])
-        val index = "CREATE UNIQUE INDEX IF NOT EXISTS `index_ai_reply_reports_messageId` ON `\${TABLE_NAME}` (`messageId`)"
+        val index = "CREATE UNIQUE INDEX IF NOT EXISTS `index_ai_reply_reports_sessionId_replySha256` " +
+            "ON `\${TABLE_NAME}` (`sessionId`, `replySha256`)"
         assertTrue("schema 20 exports the unique reply index", schema(20).contains(index))
         assertEquals(index.replace("\${TABLE_NAME}", "ai_reply_reports"), statements[1])
         assertFalse(schema(19).contains("\"tableName\": \"ai_reply_reports\""))

@@ -99,12 +99,17 @@ class AiReportClientTest {
             MockResponse().setResponseCode(422).setBody("""{"error":"note_too_long"}""") to AiReportSend.REFUSED,
             MockResponse().setResponseCode(409).setBody("""{"error":"report_id_taken"}""") to AiReportSend.REFUSED,
             MockResponse().setResponseCode(426).setBody("""{"error":"upgrade_required"}""") to AiReportSend.UNREACHABLE,
+            MockResponse().setResponseCode(400).setBody("""{"error":"invalid_request"}""") to AiReportSend.REFUSED,
             MockResponse().setResponseCode(503) to AiReportSend.UNREACHABLE,
         )
         cases.forEach { (response, expected) ->
             server.enqueue(response)
             assertEquals("HTTP ${response.status}", expected, client().send(report))
         }
+        // A proxy's 408 and 429 mean "later". Checked on the rule itself: OkHttp retries a 408 on
+        // its own, which a queue of canned answers cannot follow.
+        assertEquals(AiReportSend.UNREACHABLE, AiReportClient.outcomeOf(408) { "" })
+        assertEquals(AiReportSend.UNREACHABLE, AiReportClient.outcomeOf(429) { "" })
     }
 
     @Test
