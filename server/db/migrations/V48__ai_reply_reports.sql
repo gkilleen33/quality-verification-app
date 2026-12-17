@@ -43,10 +43,13 @@
 -- sessions, and so their reports, with it.
 --
 -- KNOWN LIMITS. Two replies in one session with exactly the same text are one reply to a report
--- that names it by its text: the first is taken, as V41's translations take it. An insert that
--- runs while anonymise_user runs for the same account, in the same instant, can keep its note;
--- the account is deleted from its own phone, so this needs a report sent from a second phone at
--- that moment.
+-- that names it by its text: the first is taken, as V41's translations take it.
+--
+-- A report and the account's deletion at the same moment (from the portal, say, while the phone
+-- syncs) cannot leave a note behind: the insert takes FOR SHARE on the account's users row, which
+-- anonymise_user updates before it clears the notes. An insert that locks first commits before
+-- that update, so the clearing below sees its note; one that waits re-reads deleted_at, finds it
+-- set, and stores nothing.
 --
 -- ROLLBACK. Revert the code first: the route, the portal page and the data API name the table.
 -- Then run V43's CREATE OR REPLACE of anonymise_user again, as it stands in V43, DROP TABLE
@@ -134,6 +137,7 @@ BEGIN
                limit 1
           ) m on true
          where s.id = session::uuid and s.user_id = fundi_user::uuid and s.client_deleted_at is null
+           for share of u
         on conflict do nothing;
         insert into ai_reply_reports (id, user_id, session_id, message_id, audience, reason, shown_language, note)
         select report_one::uuid, s.user_id, s.id, m.id, 'fundi', 'wrong', 'sw', 'self-test note'
@@ -147,6 +151,7 @@ BEGIN
                limit 1
           ) m on true
          where s.id = session::uuid and s.user_id = fundi_user::uuid and s.client_deleted_at is null
+           for share of u
         on conflict do nothing;
         SELECT count(*) INTO made FROM ai_reply_reports WHERE session_id = session;
         IF made <> 1 THEN
@@ -169,6 +174,7 @@ BEGIN
                limit 1
           ) m on true
          where s.id = session::uuid and s.user_id = fundi_user::uuid and s.client_deleted_at is null
+           for share of u
         on conflict do nothing;
         IF EXISTS (SELECT 1 FROM ai_reply_reports WHERE id = report_two) THEN
             RAISE EXCEPTION 'V48 self-test: a second report on the same reply was stored';
@@ -199,6 +205,7 @@ BEGIN
                limit 1
           ) m on true
          where s.id = session::uuid and s.user_id = fundi_user::uuid and s.client_deleted_at is null
+           for share of u
         on conflict do nothing;
         IF EXISTS (SELECT 1 FROM ai_reply_reports WHERE id = report_two) THEN
             RAISE EXCEPTION 'V48 self-test: a report on the user''s own message was stored';
@@ -218,6 +225,7 @@ BEGIN
                limit 1
           ) m on true
          where s.id = session::uuid and s.user_id = other_user::uuid and s.client_deleted_at is null
+           for share of u
         on conflict do nothing;
         IF EXISTS (SELECT 1 FROM ai_reply_reports WHERE id = report_two) THEN
             RAISE EXCEPTION 'V48 self-test: a report on another account''s session was stored';
@@ -289,6 +297,7 @@ BEGIN
                limit 1
           ) m on true
          where s.id = session::uuid and s.user_id = fundi_user::uuid and s.client_deleted_at is null
+           for share of u
         on conflict do nothing;
         IF EXISTS (SELECT 1 FROM ai_reply_reports WHERE id = report_two) THEN
             RAISE EXCEPTION 'V48 self-test: a report on a session deleted on the phone was stored';
@@ -310,6 +319,7 @@ BEGIN
                limit 1
           ) m on true
          where s.id = session::uuid and s.user_id = fundi_user::uuid and s.client_deleted_at is null
+           for share of u
         on conflict do nothing;
         IF EXISTS (SELECT 1 FROM ai_reply_reports WHERE id = report_two) THEN
             RAISE EXCEPTION 'V48 self-test: a report from a deleted account was stored';

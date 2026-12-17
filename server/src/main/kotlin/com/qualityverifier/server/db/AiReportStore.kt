@@ -155,6 +155,10 @@ class PostgresAiReportStore(private val dataSource: DataSource) : AiReportStore 
          * first self-test runs this statement, and MigrationsTest holds the two together. Binds:
          * report id, audience, reason, language shown, note, the phone's reply id, the reply's
          * SHA-256, the phone's reply id again, session id, account id.
+         *
+         * FOR SHARE on the account's row: anonymise_user updates that row before it clears the
+         * notes, so an insert at the same moment either commits first and has its note cleared,
+         * or waits, re-reads deleted_at, and stores nothing (V48's header).
          */
         const val INSERT_REPORT = """insert into ai_reply_reports (id, user_id, session_id, message_id, audience, reason, shown_language, note)
 select ?::uuid, s.user_id, s.id, m.id, ?, ?, ?, ?
@@ -168,6 +172,7 @@ select ?::uuid, s.user_id, s.id, m.id, ?, ?, ?, ?
        limit 1
   ) m on true
  where s.id = ?::uuid and s.user_id = ?::uuid and s.client_deleted_at is null
+   for share of u
 on conflict do nothing"""
     }
 }

@@ -53,7 +53,10 @@ class AiReplyReports(
      * Records a report on the reply [messageId] of [sessionId], whose original text is
      * [originalText] (never a translation: the server knows the reply by its own words), shown
      * in [shownLanguage], then tries to send it. A reply this phone already reported is not
-     * reported twice: it answers as sent, or as saved while that report still waits.
+     * reported twice: it answers as sent, or, while that report still waits, tries the waiting
+     * report again as it was stored. A send cut short (the phone turned while the sheet was
+     * sending, which ends the send) leaves the report waiting with the sheet still open, so the
+     * next Send goes now rather than at the next sync.
      */
     suspend fun report(
         sessionId: String,
@@ -64,7 +67,9 @@ class AiReplyReports(
         note: String?,
     ): AiReportResult {
         val hash = keyOf(originalText)
-        dao.findFor(sessionId, hash)?.let { return it.asResult() }
+        dao.findFor(sessionId, hash)?.let { held ->
+            return if (held.sentAt != null) AiReportResult.SENT else resultOf(sendOne(held))
+        }
         val entity = AiReplyReportEntity(
             id = newId(),
             sessionId = sessionId,
@@ -77,11 +82,13 @@ class AiReplyReports(
         )
         // Two sheets on one reply at once: the other was stored first.
         if (dao.insert(entity) == -1L) return dao.findFor(sessionId, hash)?.asResult() ?: AiReportResult.SAVED
-        return when (sendOne(entity)) {
-            AiReportSend.ACCEPTED -> AiReportResult.SENT
-            AiReportSend.REFUSED -> AiReportResult.REFUSED
-            AiReportSend.NOT_YET, AiReportSend.UNREACHABLE -> AiReportResult.SAVED
-        }
+        return resultOf(sendOne(entity))
+    }
+
+    private fun resultOf(send: AiReportSend): AiReportResult = when (send) {
+        AiReportSend.ACCEPTED -> AiReportResult.SENT
+        AiReportSend.REFUSED -> AiReportResult.REFUSED
+        AiReportSend.NOT_YET, AiReportSend.UNREACHABLE -> AiReportResult.SAVED
     }
 
     /** Sends every report still waiting. Returns how many the server accepted. */

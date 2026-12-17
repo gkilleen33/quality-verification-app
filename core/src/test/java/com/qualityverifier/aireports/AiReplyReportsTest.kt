@@ -116,10 +116,37 @@ class AiReplyReportsTest {
 
         val serverId = "dddddddd-0000-4000-8000-000000000102"
         assertTrue(AiReplyReports.keyOf(REPLY_TEXT) in reports.reportedIn(SESSION).first())
-        // The same reply under its new id is not reported twice, and says the report still waits.
+        // The same reply under its new id is not reported twice: the waiting report is tried
+        // again, as stored, and still waits.
         assertEquals(AiReportResult.SAVED, reports.report(SESSION, serverId, REPLY_TEXT, AiReportReason.OFFENSIVE, "en", null))
         assertEquals(1, dao.rows.size)
-        assertEquals(1, api.sent.size)
+        assertEquals(listOf(dao.rows.single().id, dao.rows.single().id), api.sent.map { it.id })
+        assertEquals(AiReportReason.WRONG.id, api.sent.last().reason)
+    }
+
+    @Test
+    fun `row 102 - a send cut short goes at the next Send, not the next sync`() = runTest {
+        // The phone turned while the sheet was sending: the send ended with the report stored and
+        // unsent, and the sheet, restored, offers Send again.
+        val dao = MemoryDao()
+        val api = Answers(AiReportSend.ACCEPTED)
+        val reports = AiReplyReports(dao, api)
+        val held = AiReplyReportEntity(
+            id = "eeeeeeee-0000-4000-8000-000000000102",
+            sessionId = SESSION,
+            messageId = REPLY,
+            replySha256 = AiReplyReports.keyOf(REPLY_TEXT),
+            reason = AiReportReason.WRONG.id,
+            shownLanguage = "en",
+            note = null,
+            reportedAt = 0L,
+        )
+        dao.insert(held)
+
+        assertEquals(AiReportResult.SENT, reports.report(SESSION, REPLY, REPLY_TEXT, AiReportReason.WRONG, "en", null))
+        assertEquals(listOf(held.id), api.sent.map { it.id })
+        assertTrue(reports.allSent())
+        assertEquals(1, dao.rows.size)
     }
 
     @Test
