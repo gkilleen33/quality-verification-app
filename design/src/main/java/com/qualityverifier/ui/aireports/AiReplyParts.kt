@@ -30,8 +30,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -204,6 +206,27 @@ data class ReportSheetState(
             AiReportResult.REFUSED -> Phase.FAILED
         },
     )
+
+    /** The state as a rotation keeps it: the reason's id, the note, and the phase. */
+    fun saved(): List<String> = listOf(reason?.id.orEmpty(), note, phase.name)
+
+    companion object {
+        /**
+         * The state after a rotation. A send the rotation cut off reopens ready to send again:
+         * the report was stored on the phone first, so pressing Send finds it rather than
+         * making a second.
+         */
+        fun restored(saved: List<String>): ReportSheetState {
+            val phase = saved.getOrNull(2)?.let { name -> Phase.entries.firstOrNull { it.name == name } } ?: Phase.CHOOSING
+            return ReportSheetState(
+                reason = AiReportReason.fromId(saved.getOrNull(0)),
+                note = saved.getOrNull(1).orEmpty(),
+                phase = if (phase == Phase.SENDING) Phase.CHOOSING else phase,
+            )
+        }
+
+        val Saver: Saver<ReportSheetState, Any> = listSaver(save = { it.saved() }, restore = { restored(it) })
+    }
 }
 
 /**
@@ -217,16 +240,22 @@ fun ReportProblemSheet(
     labels: AiReplyLabels,
     onSubmit: suspend (AiReportReason, String?) -> AiReportResult,
     onDismiss: () -> Unit,
+    /**
+     * Called on every choice, keystroke and Send. A shop tablet's idle minutes (row 12) restart
+     * on it, since touches in the sheet's own window never reach the activity's touch handler.
+     */
+    onActivity: () -> Unit = {},
 ) {
-    var state by remember { mutableStateOf(ReportSheetState()) }
+    var state by rememberSaveable(stateSaver = ReportSheetState.Saver) { mutableStateOf(ReportSheetState()) }
     val scope = rememberCoroutineScope()
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color.White) {
         ReportProblemSheetContent(
             labels = labels,
             state = state,
-            onReason = { state = state.choose(it) },
-            onNote = { state = state.withNote(it) },
+            onReason = { onActivity(); state = state.choose(it) },
+            onNote = { onActivity(); state = state.withNote(it) },
             onSend = {
+                onActivity()
                 val reason = state.reason
                 if (reason != null && state.phase != ReportSheetState.Phase.SENDING) {
                     val note = state.note

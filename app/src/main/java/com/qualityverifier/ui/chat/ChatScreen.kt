@@ -251,20 +251,27 @@ fun ChatScreen(
     // included, so the control shows wherever the label does. Screen elements only: nothing here
     // writes a message or reaches the server's conversation.
     val deviceLanguage = LocalConfiguration.current.locales[0].language
-    val conversationLanguage = shareable?.second?.language ?: run?.plan?.language
+    // The report's or plan's language, else the intake's: replies before the verdict are in the
+    // language chosen at the intake, whatever the phone's own.
+    val conversationLanguage = shareable?.second?.language?.takeIf { it.isNotBlank() }
+        ?: run?.plan?.language?.takeIf { it.isNotBlank() }
+        ?: carryForward?.language?.code
     val reportedReplies by remember(sessionId) { container.aiReplyReports.reportedIn(sessionId) }
         .collectAsState(initial = emptySet())
-    var reportingReply by rememberSaveable { mutableStateOf<String?>(null) }
+    // Each reply's name in a report: the hash of its text, which a sync that rewrites the
+    // conversation under the server's ids leaves alone. The sheet is held by it for that reason.
+    val replyHashes = remember(messages) {
+        messages.filter { it.role == Role.ASSISTANT }.associate { it.id to AiReplyReports.keyOf(it.text) }
+    }
+    var reportingHash by rememberSaveable { mutableStateOf<String?>(null) }
     val aiLabelsFor: (String) -> AiReplyLabels = { id ->
         AiReplyLabels.forLanguage(AiReplyTurn.languageOf(parsed[id], conversationLanguage) ?: deviceLanguage)
     }
     val aiMarks = AiReplyMarks(
         labelsFor = aiLabelsFor,
-        isReported = { id ->
-            messages.firstOrNull { it.id == id }?.let { AiReplyReports.keyOf(it.text) in reportedReplies } == true
-        },
+        isReported = { id -> replyHashes[id]?.let { it in reportedReplies } == true },
         canReport = true,
-        onReport = { reportingReply = it },
+        onReport = { id -> reportingHash = replyHashes[id] },
     )
     // Drawn as the last item in the list rather than under the verdict, so follow-up
     // questions do not push it out of reach.
@@ -841,19 +848,22 @@ fun ChatScreen(
     }
 
     // Row 102's sheet, over whichever page opened it. The report names the reply by its stored
-    // text, which is Claude's words as sent.
-    reportingReply?.let { replyId ->
-        val reply = messages.firstOrNull { it.id == replyId && it.role == Role.ASSISTANT }
+    // text, which is Claude's words as sent; found again by that text, so a sync rewriting the
+    // conversation under the server's ids while the sheet is open does not close it.
+    reportingHash?.let { hash ->
+        val reply = messages.firstOrNull { it.role == Role.ASSISTANT && replyHashes[it.id] == hash }
         if (reply == null) {
-            LaunchedEffect(replyId) { reportingReply = null }
+            LaunchedEffect(hash) { reportingHash = null }
         } else {
-            val labels = aiLabelsFor(replyId)
+            val labels = aiLabelsFor(reply.id)
             ReportProblemSheet(
                 labels = labels,
                 onSubmit = { reason, note ->
-                    container.aiReplyReports.report(sessionId, replyId, reply.text, reason, labels.code, note)
+                    container.aiReplyReports.report(sessionId, reply.id, reply.text, reason, labels.code, note)
                 },
-                onDismiss = { reportingReply = null },
+                onDismiss = { reportingHash = null },
+                // A shop tablet's idle minutes restart while the customer writes (row 12).
+                onActivity = { idle.touched() },
             )
         }
     }

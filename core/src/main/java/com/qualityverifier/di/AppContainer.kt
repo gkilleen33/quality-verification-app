@@ -351,7 +351,12 @@ class AppContainer(
         localSessionIds = { sessionRepository.knownSessions().keys },
         clearLocal = {
             withContext(Dispatchers.IO) {
+                // A report of an AI reply the customer made and the tablet has not sent yet
+                // (row 102) outlives the wipe, so the next sync sends it; the server keeps the
+                // ended assessment, so it is still taken. Everything else goes, as before.
+                val waiting = database.aiReportDao().unsent()
                 database.clearAllTables()
+                waiting.forEach { database.aiReportDao().insert(it) }
                 images.deleteAll()
             }
         },

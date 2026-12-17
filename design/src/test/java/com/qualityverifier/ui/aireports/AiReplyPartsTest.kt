@@ -70,6 +70,20 @@ class AiReplyPartsTest {
     }
 
     @Test
+    fun `row 102 - a sheet turned with the phone keeps its reason, note and outcome`() {
+        val typed = ReportSheetState(reason = AiReportReason.WRONG, note = "It told me to glue a split rail.")
+        assertEquals(typed, ReportSheetState.restored(typed.saved()))
+        val thanked = typed.after(AiReportResult.SENT)
+        assertEquals(thanked, ReportSheetState.restored(thanked.saved()))
+        // A send the rotation cut off reopens ready to send again; the phone already holds the
+        // report, so the second Send finds it rather than making another.
+        val cutOff = ReportSheetState.restored(typed.sending().saved())
+        assertEquals(ReportSheetState.Phase.CHOOSING, cutOff.phase)
+        assertTrue(cutOff.sendButton(en).enabled)
+        assertEquals("It told me to glue a split rail.", cutOff.note)
+    }
+
+    @Test
     fun `row 102 - the note stops at 1000 characters, counted as the server counts them`() {
         val emoji = "😡"
         val state = ReportSheetState().withNote(emoji.repeat(1200))
