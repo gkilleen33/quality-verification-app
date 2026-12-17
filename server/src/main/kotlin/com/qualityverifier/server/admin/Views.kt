@@ -12,6 +12,9 @@ import kotlinx.html.code
 import kotlinx.html.div
 import kotlinx.html.form
 import com.qualityverifier.domain.Audience
+import com.qualityverifier.domain.AiReportReason
+import com.qualityverifier.domain.AssessmentLanguage
+import com.qualityverifier.text.AiReplyLabels
 import com.qualityverifier.domain.VerdictLevel
 import com.qualityverifier.domain.VerdictSwatches
 import com.qualityverifier.domain.QualityRecord
@@ -204,6 +207,7 @@ fun HTML.page(heading: String, session: AdminSession?, current: String = "", blo
                         navLink("/admin", "Overview", current == "home")
                         navLink("/admin/assessments", "Assessments", current == "assessments")
                         navLink("/admin/users", "Users", current == "users")
+                        navLink("/admin/ai-reports", "AI reply reports", current == "ai-reports")
                         navLink("/admin/invites", "Invites", current == "invites")
                         navLink("/admin/admins", "Admins", current == "admins")
                         navLink("/admin/api-keys", "API keys", current == "api-keys")
@@ -365,6 +369,8 @@ fun HTML.overviewPage(session: AdminSession, counts: Overview) = page("Overview"
             countRow("Invite codes unused", counts.unusedInvites)
         }
     }
+    // Row 102: a link, so a report waiting to be read is one click from the home page.
+    p { a(href = "/admin/ai-reports") { +"AI reply reports, last 7 days: ${counts.aiReportsLastWeek}" } }
     h2 { +"Recently" }
     if (counts.recentAudit.isEmpty()) {
         p("muted") { +"Nothing yet." }
@@ -392,6 +398,8 @@ data class Overview(
     val photos: Int,
     val unusedInvites: Int,
     val recentAudit: List<AuditRow>,
+    /** AI reply reports received in the last seven days (V48, row 102). */
+    val aiReportsLastWeek: Int = 0,
 )
 
 private fun kotlinx.html.TBODY.countRow(label: String, value: Int) {
@@ -715,6 +723,55 @@ fun HTML.assessmentsPage(
         }
     }
     pager("/admin/assessments", offset, limit, page.hasMore)
+}
+
+/**
+ * "AI reply reports" (V48, row 102): every report of a problem with a reply Claude wrote,
+ * newest first, paged as the other lists are. Each row links its account to the account's row
+ * on the Users page (the search finds an account by its id), or says "deleted", and its reply
+ * to the assessment's page. The reasons read as the sheet's English; the note is escaped by
+ * `+`, as every user's text on these pages is.
+ */
+fun HTML.aiReportsPage(
+    session: AdminSession,
+    page: Page<AiReportRow>,
+    offset: Int,
+    limit: Int,
+) = page("AI reply reports", session, "ai-reports") {
+    if (page.items.isEmpty() && offset == 0) {
+        p("muted") { +"No reports yet." }
+        return@page
+    }
+    table {
+        thead {
+            tr {
+                th { +"Received" }; th { +"App" }; th { +"Reason" }; th { +"Shown in" }
+                th { +"Note" }; th { +"Account" }; th { +"Reply" }
+            }
+        }
+        tbody {
+            page.items.forEach { row ->
+                tr {
+                    td { +row.createdAt.readable() }
+                    td { appTag(row.audience) }
+                    td { +(AiReportReason.fromId(row.reason)?.let(AiReplyLabels.ENGLISH::reason) ?: row.reason) }
+                    // The language's own name, as the intake shows it; a code no build knows as it is.
+                    td { +(AssessmentLanguage.entries.firstOrNull { it.code == row.shownLanguage }?.ownName ?: row.shownLanguage) }
+                    td { +(row.note ?: "") }
+                    td("mono") {
+                        val account = row.userId
+                        if (row.accountDeleted || account == null) {
+                            span("muted") { +"deleted" }
+                        } else {
+                            a(href = "/admin/users?q=${account.encodeURLParameter()}") { +account }
+                        }
+                    }
+                    td("mono") { a(href = "/admin/assessments/${row.sessionId}") { +row.sessionId } }
+                }
+            }
+        }
+    }
+    pager("/admin/ai-reports", offset, limit, page.hasMore)
 }
 
 fun HTML.conversationPage(

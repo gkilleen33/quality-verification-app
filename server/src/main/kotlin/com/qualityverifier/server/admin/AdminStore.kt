@@ -182,6 +182,25 @@ data class TrustedDevice(
 data class Page<T>(val items: List<T>, val hasMore: Boolean)
 
 /**
+ * One report of a problem with a reply Claude wrote (V48, row 102), as the portal's "AI reply
+ * reports" page lists it. [note] is free text a person typed; the page escapes it as it does
+ * every user's text. [accountDeleted] when the account was deleted since the report (or its
+ * row is gone), and then the page says "deleted" in place of the account's id.
+ */
+data class AiReportRow(
+    val id: String,
+    val createdAt: Instant,
+    val audience: Audience,
+    val reason: String,
+    val shownLanguage: String,
+    val note: String?,
+    val userId: String?,
+    val accountDeleted: Boolean,
+    val sessionId: String,
+    val messageId: String,
+)
+
+/**
  * Everything the portal reads and writes.
  *
  * An interface for the same reason AuthStore and ChatStore are: the decisions worth testing
@@ -335,6 +354,9 @@ interface AdminStore {
         ip: String? = null,
     )
     suspend fun auditTrail(limit: Int, offset: Int): Page<AuditRow>
+
+    /** AI reply reports (V48, row 102), newest first. */
+    suspend fun aiReports(limit: Int, offset: Int): Page<AiReportRow>
 }
 
 class PostgresAdminStore(private val dataSource: DataSource) : AdminStore {
@@ -383,12 +405,13 @@ class PostgresAdminStore(private val dataSource: DataSource) : AdminStore {
               (select count(distinct sha256)::int from attachments),
               (select count(*)::int from invite_codes i
                 where i.revoked_at is null
-                  and not exists (select 1 from users u where u.invite_code = i.code))
+                  and not exists (select 1 from users u where u.invite_code = i.code)),
+              $AI_REPORTS_LAST_WEEK
             """.trimIndent()
         ).use { statement ->
             statement.executeQuery().use { rows ->
                 rows.next()
-                listOf(rows.getInt(1), rows.getInt(2), rows.getInt(3), rows.getInt(4), rows.getInt(5))
+                listOf(rows.getInt(1), rows.getInt(2), rows.getInt(3), rows.getInt(4), rows.getInt(5), rows.getInt(6))
             }
         }
         Overview(
@@ -398,6 +421,7 @@ class PostgresAdminStore(private val dataSource: DataSource) : AdminStore {
             photos = counts[3],
             unusedInvites = counts[4],
             recentAudit = emptyList(),
+            aiReportsLastWeek = counts[5],
         )
     }
 
@@ -829,7 +853,9 @@ class PostgresAdminStore(private val dataSource: DataSource) : AdminStore {
                    or u.phone ilike '%' || ? || '%'
                    or o.phone ilike '%' || ? || '%'
                    or u.display_name ilike '%' || ? || '%'
-                   or u.business_name ilike '%' || ? || '%')
+                   or u.business_name ilike '%' || ? || '%'
+                   -- The account's own id, whole, as the AI reply reports page links it (row 102).
+                   or u.id::text = lower(?))
               and (?::text is null or u.audience = ?)
             order by u.created_at desc
             limit ? offset ?
@@ -840,11 +866,12 @@ class PostgresAdminStore(private val dataSource: DataSource) : AdminStore {
             statement.setString(3, search ?: "")
             statement.setString(4, search ?: "")
             statement.setString(5, search ?: "")
-            statement.setString(6, audience?.id)
+            statement.setString(6, search ?: "")
             statement.setString(7, audience?.id)
+            statement.setString(8, audience?.id)
             // One more than asked for, so "is there a next page" needs no count query.
-            statement.setInt(8, limit + 1)
-            statement.setInt(9, offset)
+            statement.setInt(9, limit + 1)
+            statement.setInt(10, offset)
             statement.executeQuery().use { rows ->
                 val out = mutableListOf<UserRow>()
                 while (rows.next()) out += UserRow(
@@ -1157,5 +1184,48 @@ class PostgresAdminStore(private val dataSource: DataSource) : AdminStore {
                 Page(out.take(limit), hasMore = out.size > limit)
             }
         }
+    }
+
+    // ------------------------------------------------------------------ AI reply reports
+
+    override suspend fun aiReports(limit: Int, offset: Int): Page<AiReportRow> = query { connection ->
+        connection.prepareStatement(AI_REPORTS_PAGE).use { statement ->
+            // One more than asked for, so "is there a next page" needs no count query.
+            statement.setInt(1, limit + 1)
+            statement.setInt(2, offset)
+            statement.executeQuery().use { rows ->
+                val out = mutableListOf<AiReportRow>()
+                while (rows.next()) out += AiReportRow(
+                    id = rows.getString(1),
+                    createdAt = rows.getTimestamp(2).toInstant(),
+                    audience = Audience.fromId(rows.getString(3).orEmpty()) ?: Audience.BUYER,
+                    reason = rows.getString(4),
+                    shownLanguage = rows.getString(5),
+                    note = rows.getString(6),
+                    userId = rows.getString(7),
+                    accountDeleted = rows.getBoolean(8),
+                    sessionId = rows.getString(9),
+                    messageId = rows.getString(10),
+                )
+                Page(out.take(limit), hasMore = out.size > limit)
+            }
+        }
+    }
+
+    companion object {
+        /**
+         * The portal's page of AI reply reports (V48, row 102): newest first; the account
+         * counts as deleted once anonymised or gone. Binds: limit, offset.
+         */
+        const val AI_REPORTS_PAGE = """select r.id::text, r.created_at, r.audience, r.reason, r.shown_language, r.note,
+       r.user_id::text, (r.user_id is null or u.deleted_at is not null),
+       r.session_id::text, r.message_id::text
+  from ai_reply_reports r left join users u on u.id = r.user_id
+ order by r.created_at desc, r.id
+ limit ? offset ?"""
+
+        /** The portal home's count: reports received in the last seven days (row 102). */
+        const val AI_REPORTS_LAST_WEEK =
+            "(select count(*)::int from ai_reply_reports where created_at > now() - interval '7 days')"
     }
 }

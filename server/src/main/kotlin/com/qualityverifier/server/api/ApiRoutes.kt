@@ -276,6 +276,16 @@ fun Route.apiRoutes(
             call.respond(ApiPage(rows.take(limit), rows.size > limit, limit, offset))
         }
 
+        // Reports of a problem with a reply Claude wrote (V48, row 102), oldest first. No name
+        // and no number, but the note is free text a person typed and may hold personal details.
+        get("/ai-reports") {
+            requireKey() ?: return@get
+            val limit = call.limit()
+            val offset = call.offset()
+            val rows = store.aiReports(limit + 1, offset)
+            call.respond(ApiPage(rows.take(limit), rows.size > limit, limit, offset))
+        }
+
         /**
          * The photo bytes.
          *

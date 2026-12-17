@@ -625,6 +625,31 @@ data class ApiAccountDeletion(
 )
 
 /**
+ * One report of a problem with a reply Claude wrote (V48, row 102). No name and no number: join
+ * `account_id` to `/users` for those. `note` is free text a person typed and may itself name
+ * somebody or hold other personal details, so this route returns personal data; research use of
+ * it needs IRB clearance. `account_id` is null once the account's row is gone; an anonymised
+ * account keeps its id and loses the note.
+ */
+@Serializable
+data class ApiAiReport(
+    @SerialName("report_id") val reportId: String,
+    /** When the server received it, epoch millis. */
+    @SerialName("created_at") val createdAt: Long,
+    /** `kagua` or `fundi_bora`, as [deletionApp] names an app. */
+    val app: String,
+    @SerialName("account_id") val accountId: String?,
+    @SerialName("session_id") val sessionId: String,
+    /** The server's id of the reply reported, a row of the assessment's messages. */
+    @SerialName("message_id") val messageId: String,
+    /** `offensive`, `wrong` or `other`. */
+    val reason: String,
+    /** The language the reply was shown in: `en` or `sw`. */
+    @SerialName("shown_language") val shownLanguage: String,
+    val note: String?,
+)
+
+/**
  * An account's app as the record of deletions names it (row 93), and as the portal's
  * delete-account audit line does (row 73): `kagua` or `fundi_bora`. One mapping, so the record,
  * the data API and the audit trail cannot name one app two ways.
