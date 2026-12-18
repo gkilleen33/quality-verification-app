@@ -85,7 +85,12 @@ data class AiReplyLabels(
             couldNotSend = "Haikuweza kutumwa. Jaribu tena.",
         )
 
+        /**
+         * The label in [code]'s language, read as [ReportLabels.forLanguage] reads it, so a
+         * verdict whose language the model wrote as "Kiswahili" gets the Kiswahili label beside
+         * its Kiswahili headings. Anything not Kiswahili is English.
+         */
         fun forLanguage(code: String?): AiReplyLabels =
-            if (code?.trim()?.lowercase()?.startsWith("sw") == true) SWAHILI else ENGLISH
+            if (ReportLabels.forLanguage(code).code == ReportLabels.SWAHILI.code) SWAHILI else ENGLISH
     }
 }

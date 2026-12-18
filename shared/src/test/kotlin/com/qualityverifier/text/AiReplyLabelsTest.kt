@@ -61,4 +61,17 @@ class AiReplyLabelsTest {
         assertEquals(en, AiReplyLabels.forLanguage("en"))
         assertEquals(en, AiReplyLabels.forLanguage(null))
     }
+
+    @Test
+    fun `row 103 - the label reads a verdict's language as the report's headings do`() {
+        // The model fills in a verdict's language and may write the language's name; the
+        // label must follow the headings beside it (ReportLabels.forLanguage).
+        listOf("sw", "sw-KE", "swa", "Swahili", "Kiswahili", " kiswahili ").forEach { code ->
+            assertEquals(code, AiReplyLabels.SWAHILI, AiReplyLabels.forLanguage(code))
+            assertEquals(code, "sw", ReportLabels.forLanguage(code).code)
+        }
+        listOf("en", "en-KE", "English", "", "French", null).forEach { code ->
+            assertEquals(code.toString(), AiReplyLabels.ENGLISH, AiReplyLabels.forLanguage(code))
+        }
+    }
 }

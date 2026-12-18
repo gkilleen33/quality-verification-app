@@ -136,6 +136,36 @@ class KaguaScreensTest {
     }
 
     @Test
+    fun `row 103 - My reports labels a row whose line Claude wrote, in the report's language`() {
+        val summary = SessionSummary(id = "s1", itemType = ItemType.UPHOLSTERED_SOFA, createdAt = 1, updatedAt = 2, preview = "", messageCount = 3)
+        // The newest message is Claude's verdict: labelled, in the language the report is in.
+        val finished = ReportRows.of(
+            summary.copy(verdictLevel = VerdictLevel.FAIR, preview = "Two leg joints move.", previewByAssistant = true),
+            ReportLabels.ENGLISH, words, "2 days ago",
+        )
+        assertEquals("Written by AI. It can be wrong.", finished.aiLabel?.aiLabel)
+        val swahili = ReportRows.of(
+            summary.copy(verdictLevel = VerdictLevel.FAIR, preview = "Viungo viwili vya miguu vinasogea.", previewByAssistant = true),
+            ReportLabels.forLanguage("sw", "en"), words, "Siku 2 zilizopita",
+        )
+        assertEquals("Imeandikwa na AI. Inaweza kukosea.", swahili.aiLabel?.aiLabel)
+        // A question asked after the verdict, not yet answered, is the preview: the customer's
+        // words, so no label, though the row keeps its verdict.
+        val asked = ReportRows.of(
+            summary.copy(verdictLevel = VerdictLevel.FAIR, preview = "Can this be fixed cheaply?", previewByAssistant = false),
+            ReportLabels.ENGLISH, words, "2 days ago",
+        )
+        assertEquals(VerdictLevel.FAIR, asked.level)
+        assertNull("the customer's question", asked.aiLabel)
+        // The app's own words, or no headline at all: no label.
+        assertNull("not finished", ReportRows.of(summary.copy(previewByAssistant = true), ReportLabels.ENGLISH, words, "Last week").aiLabel)
+        assertNull(
+            "a verdict with no headline",
+            ReportRows.of(summary.copy(verdictLevel = VerdictLevel.FAIR, previewByAssistant = true), ReportLabels.ENGLISH, words, "2 days ago").aiLabel,
+        )
+    }
+
+    @Test
     fun `row 57 - Home's red box shows only when the server could not be read`() {
         val failed = SyncStatus(failedAt = 5, failed = listOf(SyncStep.PULL))
         assertTrue(HomeOffline.shows(failed, syncing = false))

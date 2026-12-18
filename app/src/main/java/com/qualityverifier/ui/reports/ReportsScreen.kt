@@ -25,9 +25,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.qualityverifier.domain.SessionSummary
 import com.qualityverifier.domain.VerdictLevel
+import com.qualityverifier.text.AiReplyLabels
 import com.qualityverifier.text.AuthLabels
 import com.qualityverifier.text.KaguaScreenLabels
 import com.qualityverifier.text.ReportLabels
+import com.qualityverifier.ui.aireports.AiLabel
 import com.qualityverifier.ui.appContainer
 import com.qualityverifier.ui.parts.CardRow
 import com.qualityverifier.ui.parts.Chip
@@ -109,6 +111,7 @@ fun ReportsScreen(
                             topChip = row.level?.let { verdictChip(it, row.chipLabel) } ?: Chip.notLinked(row.chipLabel),
                             onClick = { onOpenSession(session.id) },
                             divider = i > 0,
+                            extra = row.aiLabel?.let { ai -> { AiLabel(ai) } },
                         )
                     }
                 }
@@ -120,15 +123,34 @@ fun ReportsScreen(
 /**
  * A row of My reports, apart from the screen so a test can hold it (row 57). [level] is null
  * for an assessment not finished, whose chip is the neutral "NOT FINISHED".
+ *
+ * [aiLabel] is row 103's label (v0.7.4; Nathan, 18 December 2026), in the report's language,
+ * when [line] is text Claude wrote; null when the line is the app's own words, the customer's,
+ * or absent.
  */
-data class ReportRow(val level: VerdictLevel?, val chipLabel: String, val title: String, val line: String?)
+data class ReportRow(
+    val level: VerdictLevel?,
+    val chipLabel: String,
+    val title: String,
+    val line: String?,
+    val aiLabel: AiReplyLabels? = null,
+)
 
 object ReportRows {
     fun of(session: SessionSummary, labels: ReportLabels, words: KaguaScreenLabels, whenText: String): ReportRow {
         val title = "${labels.itemName(session.itemType)} · $whenText"
         val level = session.verdictLevel
             ?: return ReportRow(null, words.notFinished, title, words.notFinishedLine)
-        return ReportRow(level, labels.verdictWord(level, session.anythingUnchecked).uppercase(), title, session.preview.ifBlank { null })
+        val headline = session.preview.ifBlank { null }
+        return ReportRow(
+            level,
+            labels.verdictWord(level, session.anythingUnchecked).uppercase(),
+            title,
+            headline,
+            // The preview is the newest message: a question asked after the verdict and not
+            // yet answered is the customer's words, not Claude's.
+            aiLabel = headline?.takeIf { session.previewByAssistant }?.let { AiReplyLabels.forLanguage(labels.code) },
+        )
     }
 }
 

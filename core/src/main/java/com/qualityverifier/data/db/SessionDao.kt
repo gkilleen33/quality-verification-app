@@ -50,6 +50,11 @@ data class SessionSummaryRow(
     val pieceStageSetAt: Long? = null,
     /** When this phone stored [pieceStage], on its own clock. */
     val pieceStageSeenAt: Long? = null,
+    /**
+     * The role of the session's newest message, or null when it has none. [previewText] is
+     * that message's text, so this says whether the preview is Claude's words (row 103).
+     */
+    val lastRole: String? = null,
 )
 
 @Dao
@@ -75,6 +80,8 @@ interface SessionDao {
                p.stage AS pieceStage,
                p.stageSetAt AS pieceStageSetAt,
                p.stageSeenAt AS pieceStageSeenAt,
+               (SELECT lm.role FROM messages lm WHERE lm.sessionId = s.id
+                 ORDER BY lm.ordinal DESC LIMIT 1) AS lastRole,
                COUNT(m.id) AS messageCount
         FROM sessions s
         LEFT JOIN messages m ON m.sessionId = s.id

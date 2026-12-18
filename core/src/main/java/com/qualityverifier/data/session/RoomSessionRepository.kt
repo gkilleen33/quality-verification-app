@@ -58,6 +58,7 @@ class RoomSessionRepository(
                     pieceStage = row.pieceStage,
                     pieceStageSetAt = row.pieceStageSetAt,
                     pieceStageSeenAt = row.pieceStageSeenAt,
+                    previewByAssistant = row.lastRole == Role.ASSISTANT.name,
                 )
             }
         }
