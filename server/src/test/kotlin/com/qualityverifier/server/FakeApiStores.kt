@@ -214,6 +214,14 @@ class FakeApiStore(
         return accountDeletions
     }
 
+    /** What `/ai-reports` returns (V48, row 102). */
+    var aiReports: List<com.qualityverifier.server.api.ApiAiReport> = emptyList()
+
+    override suspend fun aiReports(limit: Int, offset: Int): List<com.qualityverifier.server.api.ApiAiReport> {
+        lastLimit = limit
+        return aiReports
+    }
+
     override suspend fun photoExists(sha256: String): Boolean = sha256 in photos
 }
 
@@ -338,4 +346,5 @@ class RecordingAudit : com.qualityverifier.server.admin.AdminStore {
     override suspend fun conversation(sessionId: String) = no()
     override suspend fun blobExists(sha: String) = no()
     override suspend fun auditTrail(limit: Int, offset: Int) = no()
+    override suspend fun aiReports(limit: Int, offset: Int) = no()
 }

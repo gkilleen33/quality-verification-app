@@ -19,6 +19,7 @@ import com.qualityverifier.server.admin.Enrolment
 import com.qualityverifier.server.admin.Overview
 import com.qualityverifier.server.admin.Totp
 import com.qualityverifier.server.admin.adminsPage
+import com.qualityverifier.server.admin.aiReportsPage
 import com.qualityverifier.server.admin.assessmentsPage
 import com.qualityverifier.server.admin.auditPage
 import com.qualityverifier.server.admin.conversationPage
@@ -317,7 +318,9 @@ fun Route.adminRoutes(
             // matches part of it, so a number typed as 0712 345 678 found nothing. A
             // phone-shaped search is put in the stored form first, as sign-in does; a name or
             // business is searched as typed. The box still shows what the admin typed.
-            val phoneShaped = search?.let(::isPhoneShaped) == true
+            // An account's id, as the AI reply reports page links it (row 102), is never a number.
+            // The strict form: the lenient one takes "07-12-34-56-78", which must stay a number.
+            val phoneShaped = search?.let { !isCanonicalUuid(it) && isPhoneShaped(it) } == true
             val query = search?.let { if (phoneShaped) normalisePhone(it) else it }
             val page = store.users(PAGE_SIZE, offset, query, app)
             if (search != null) {
@@ -365,6 +368,17 @@ fun Route.adminRoutes(
             // isn't one" would be worse than a page that already knows.
             val critique = feedback.feedbackFor(id)
             call.respondHtml { conversationPage(session, header, turns, critique) }
+        }
+
+        // "AI reply reports" (V48, row 102). Audited as opening an assessment is: the page shows
+        // notes people typed and the accounts behind them. The line holds the page's offset,
+        // never a note.
+        get("/ai-reports") {
+            val session = requireAdmin() ?: return@get
+            val offset = call.offset()
+            val page = store.aiReports(PAGE_SIZE, offset)
+            store.audit(session.adminId, session.email, "read-ai-reports", detail = "offset $offset", ip = call.clientIp())
+            call.respondHtml { aiReportsPage(session, page, offset, PAGE_SIZE) }
         }
 
         get("/photos/{sha}") {

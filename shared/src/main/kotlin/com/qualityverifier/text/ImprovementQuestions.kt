@@ -80,6 +80,8 @@ data class PageExchange(
     val question: String,
     /** Plain text, or null while it is being written or after a send that failed. */
     val answer: String?,
+    /** The reply that holds [answer], which its "Report a problem" reports (v0.7.4, row 102). */
+    val answerId: String? = null,
 )
 
 /**
@@ -123,7 +125,7 @@ fun pageQuestionsOf(messages: List<ChatMessage>): PageQuestions {
             if (onlyProse) hidden += it.id
             markdownToPlainText(content.displayProse).trim()
         }
-        byImprovement.getOrPut(asked.key) { mutableListOf() } += PageExchange(message.id, asked.question, answer)
+        byImprovement.getOrPut(asked.key) { mutableListOf() } += PageExchange(message.id, asked.question, answer, reply?.id)
     }
     return PageQuestions(byImprovement, hidden)
 }

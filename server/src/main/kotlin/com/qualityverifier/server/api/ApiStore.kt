@@ -84,6 +84,9 @@ interface ApiStore {
     /** Every deleted account, oldest deletion first, with no number and no name (row 93). */
     suspend fun accountDeletions(limit: Int, offset: Int): List<ApiAccountDeletion>
 
+    /** Every AI reply report (V48, row 102), oldest first, with no name and no number. */
+    suspend fun aiReports(limit: Int, offset: Int): List<ApiAiReport>
+
     /** Whether any assessment refers to this photo. Guards the bytes endpoint. */
     suspend fun photoExists(sha256: String): Boolean
 }
@@ -795,6 +798,39 @@ class PostgresApiStore(private val dataSource: DataSource) : ApiStore {
                     accountId = rows.getString(1),
                     app = deletionApp(rows.getString(2)),
                     deletedAt = rows.getLong(3),
+                )
+                out
+            }
+        }
+    }
+
+    override suspend fun aiReports(limit: Int, offset: Int): List<ApiAiReport> = query { connection ->
+        // The report's own columns only: no join to users, so nothing here names anybody but
+        // what a person typed in the note.
+        connection.prepareStatement(
+            """
+            select r.id::text, (extract(epoch from r.created_at) * 1000)::bigint, r.audience,
+                   r.user_id::text, r.session_id::text, r.message_id::text,
+                   r.reason, r.shown_language, r.note
+              from ai_reply_reports r
+             order by r.created_at, r.id
+             limit ? offset ?
+            """.trimIndent()
+        ).use { statement ->
+            statement.setInt(1, limit)
+            statement.setInt(2, offset)
+            statement.executeQuery().use { rows ->
+                val out = mutableListOf<ApiAiReport>()
+                while (rows.next()) out += ApiAiReport(
+                    reportId = rows.getString(1),
+                    createdAt = rows.getLong(2),
+                    app = deletionApp(rows.getString(3)),
+                    accountId = rows.getString(4),
+                    sessionId = rows.getString(5),
+                    messageId = rows.getString(6),
+                    reason = rows.getString(7),
+                    shownLanguage = rows.getString(8),
+                    note = rows.getString(9),
                 )
                 out
             }

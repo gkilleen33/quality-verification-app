@@ -56,6 +56,10 @@ import com.qualityverifier.text.ImprovementPaging
 import com.qualityverifier.text.ImprovementRow
 import com.qualityverifier.text.PageExchange
 import com.qualityverifier.text.ReportLabels
+import com.qualityverifier.fundi.ui.assess.FundiAiTurn
+import com.qualityverifier.ui.aireports.AiReplyControlFor
+import com.qualityverifier.ui.aireports.AiReplyLabelFor
+import com.qualityverifier.ui.aireports.AiReplyMarks
 import java.io.File
 
 /**
@@ -97,6 +101,12 @@ fun ImprovementPage(
     onClose: () -> Unit,
     /** The failed-turn and unanswered-turn rows, as the conversation draws them. */
     statusRows: @Composable () -> Unit,
+    /**
+     * Row 103's label and row 102's control (v0.7.4): the page's, for the reply [replyId] it is
+     * drawn from, and each detail answer's and page answer's, for its own reply. Null for none.
+     */
+    aiMarks: AiReplyMarks? = null,
+    replyId: String? = null,
 ) {
     BackHandler(onBack = onClose)
     val row = rows.getOrNull(position) ?: return
@@ -128,6 +138,7 @@ fun ImprovementPage(
                 Modifier.weight(1f).verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                replyId?.let { AiReplyLabelFor(aiMarks, it) }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SeverityBadge(finding.severity, reportLabels)
                     Text(finding.title, style = MaterialTheme.typography.titleMedium)
@@ -176,9 +187,13 @@ fun ImprovementPage(
                     }
                 }
 
-                DetailList(finding, labels, details, onRequestDetail)
+                DetailList(finding, labels, details, onRequestDetail, aiMarks)
 
-                PageChat(row, labels, exchanges, onAsk, sending)
+                // The page's own control, at the end of what the reply wrote here; the page chat
+                // below holds other replies, each with its own.
+                replyId?.let { AiReplyControlFor(aiMarks, it) }
+
+                PageChat(row, labels, exchanges, onAsk, sending, aiMarks)
 
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     val previous = ImprovementPaging.previous(position)
@@ -219,6 +234,7 @@ private fun DetailList(
     labels: FundiLabels,
     details: DetailAnswers,
     onRequestDetail: ((DetailKind, String) -> Unit)?,
+    aiMarks: AiReplyMarks? = null,
 ) {
     // Saved across rotation, per improvement and button.
     var open by rememberSaveable(finding.title) { mutableStateOf(emptySet<String>()) }
@@ -259,6 +275,12 @@ private fun DetailList(
                 )
             }
             if (isOpen) {
+                // A detail asked for and answered is a reply of its own (row 38): its label above
+                // and its control under it. One the reply's finding already held is the page's.
+                val answerReply = FundiAiTurn.detailReply(kind, finding, details)
+                if (text.isNotBlank() && answerReply != null) {
+                    AiReplyLabelFor(aiMarks, answerReply, Modifier.padding(horizontal = 16.dp))
+                }
                 when {
                     text.isNotBlank() -> Text(
                         text,
@@ -271,6 +293,9 @@ private fun DetailList(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                     )
+                }
+                if (text.isNotBlank() && answerReply != null) {
+                    AiReplyControlFor(aiMarks, answerReply, Modifier.padding(start = 4.dp, bottom = 4.dp))
                 }
             }
         }
@@ -289,6 +314,7 @@ private fun PageChat(
     exchanges: List<PageExchange>,
     onAsk: ((String) -> Unit)?,
     sending: Boolean,
+    aiMarks: AiReplyMarks? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Heading(labels.askThisImprovement)
@@ -307,6 +333,10 @@ private fun PageChat(
                 }
             }
             val answer = exchange.answer
+            // Claude's answer is a reply of its own: its label above, its control under it. A
+            // correction with no words here is drawn in the conversation, with its own pair.
+            val answerReply = exchange.answerId?.takeIf { !answer.isNullOrBlank() }
+            answerReply?.let { AiReplyLabelFor(aiMarks, it) }
             when {
                 answer != null -> Text(answer, style = MaterialTheme.typography.bodyLarge)
                 // Only the newest question can be the turn in flight.
@@ -316,6 +346,7 @@ private fun PageChat(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            answerReply?.let { AiReplyControlFor(aiMarks, it) }
         }
         if (onAsk != null) {
             var text by rememberSaveable(row.key.number, row.key.title) { mutableStateOf("") }

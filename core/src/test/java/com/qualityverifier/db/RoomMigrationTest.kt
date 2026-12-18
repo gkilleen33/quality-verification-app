@@ -185,7 +185,29 @@ class RoomMigrationTest {
         }
     }
 
+    @Test
+    fun `row 102 - 19 to 20 adds the AI reply reports table and its unique reply index, as schema 20 has them`() {
+        val statements = statementsOf(AppDatabase.MIGRATION_19_20)
+        assertEquals(2, statements.size)
+        // The CREATE TABLE as Room exported it, so the migrated table and a fresh one are the
+        // same statement; Room's identity hash would otherwise refuse the database.
+        assertEquals(createSql(20, "ai_reply_reports").replace("\${TABLE_NAME}", "ai_reply_reports"), statements[0])
+        val index = "CREATE UNIQUE INDEX IF NOT EXISTS `index_ai_reply_reports_sessionId_replySha256` " +
+            "ON `\${TABLE_NAME}` (`sessionId`, `replySha256`)"
+        assertTrue("schema 20 exports the unique reply index", schema(20).contains(index))
+        assertEquals(index.replace("\${TABLE_NAME}", "ai_reply_reports"), statements[1])
+        assertFalse(schema(19).contains("\"tableName\": \"ai_reply_reports\""))
+        // Every other table is as it was.
+        listOf(
+            "sessions", "messages", "attachments", "pieces", "workers", "worker_studios", "session_workers",
+            "pending_session_workers", "studio_days", "review_helpful", "pending_tester_feedback",
+            "pending_remote_deletes", "dismissed_sessions",
+        ).forEach { table ->
+            assertEquals(table, createSql(19, table), createSql(20, table))
+        }
+    }
+
     private companion object {
-        const val CURRENT = 19
+        const val CURRENT = 20
     }
 }

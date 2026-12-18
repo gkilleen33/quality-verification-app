@@ -41,6 +41,12 @@ data class SessionSummary(
     val pieceStage: String? = null,
     val pieceStageSetAt: Long? = null,
     val pieceStageSeenAt: Long? = null,
+    /**
+     * Whether the newest message is Claude's. [preview] is the newest message's text, so a
+     * question sent after the verdict, still unanswered, is the preview until the reply
+     * comes; only Claude's words carry row 103's label in My reports.
+     */
+    val previewByAssistant: Boolean = false,
 ) {
     /** Which piece this is, falling back to the session itself for rows made before pieces. */
     val piece: String get() = pieceId ?: id

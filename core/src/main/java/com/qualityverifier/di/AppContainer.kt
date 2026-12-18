@@ -28,6 +28,8 @@ import com.qualityverifier.data.reports.ReportApi
 import com.qualityverifier.data.reports.ReportClient
 import com.qualityverifier.data.session.FileRunProgressStore
 import com.qualityverifier.data.session.ReviewAnswers
+import com.qualityverifier.data.aireports.AiReplyReports
+import com.qualityverifier.data.aireports.AiReportClient
 import com.qualityverifier.data.session.RoomSessionRepository
 import com.qualityverifier.data.session.RunProgressStore
 import com.qualityverifier.data.session.SessionRepository
@@ -302,6 +304,19 @@ class AppContainer(
     /** A tester's "Was this review helpful?" after a Fundi Bora verdict (V36). */
     val reviewAnswers: ReviewAnswers = ReviewAnswers(database.sessionDao(), syncClient)
 
+    /**
+     * "Report a problem" under a reply Claude wrote, in both apps (V48, row 102). Its own call
+     * limit, unlike [httpClient]'s minutes for Claude: the sheet waits on the send, and a stalled
+     * one is better kept for the next sync after [REPORT_SEND_SECONDS] than watched for minutes.
+     */
+    val aiReplyReports: AiReplyReports = AiReplyReports(
+        database.aiReportDao(),
+        AiReportClient(
+            httpClient.newBuilder().callTimeout(REPORT_SEND_SECONDS, TimeUnit.SECONDS).build(),
+            tokenProvider, baseUrl, json,
+        ),
+    )
+
     val assessmentSync: AssessmentSync = AssessmentSync(
         client = syncClient,
         sessions = sessionRepository,
@@ -312,6 +327,7 @@ class AppContainer(
         rosterEnabled = rosterEnabled,
         studioDays = studioDays.takeIf { rosterEnabled },
         reviewAnswers = reviewAnswers.takeIf { rosterEnabled },
+        aiReports = aiReplyReports,
     )
 
     /** True when this account is one of our evaluators. Read from the cached profile. */
@@ -335,7 +351,12 @@ class AppContainer(
         localSessionIds = { sessionRepository.knownSessions().keys },
         clearLocal = {
             withContext(Dispatchers.IO) {
+                // A report of an AI reply the customer made and the tablet has not sent yet
+                // (row 102) outlives the wipe, so the next sync sends it; the server keeps the
+                // ended assessment, so it is still taken. Everything else goes, as before.
+                val waiting = database.aiReportDao().unsent()
                 database.clearAllTables()
+                waiting.forEach { database.aiReportDao().insert(it) }
                 images.deleteAll()
             }
         },
@@ -568,6 +589,7 @@ class AppContainer(
             rosterEnabled = rosterEnabled,
             studioDays = StudioDays(database.sessionDao(), client).takeIf { rosterEnabled },
             reviewAnswers = ReviewAnswers(database.sessionDao(), client).takeIf { rosterEnabled },
+            aiReports = AiReplyReports(database.aiReportDao(), AiReportClient(pushHttpClient, tokens, baseUrl, json)),
         )
     }
 
@@ -581,6 +603,9 @@ class AppContainer(
 
         /** Each request in that push, end to end. */
         const val PUSH_CALL_SECONDS = 10L
+
+        /** An AI reply report sent from its sheet, end to end (row 102). */
+        const val REPORT_SEND_SECONDS = 20L
 
         /** A report download, end to end. See [reports]. */
         const val REPORT_CALL_SECONDS = 150L

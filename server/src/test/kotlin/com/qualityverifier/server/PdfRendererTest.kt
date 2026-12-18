@@ -64,6 +64,22 @@ class PdfRendererTest {
     }
 
     @Test
+    fun `row 103 - the customer report PDF carries the AI label`() {
+        val english = ReportFixtures.text(
+            renderer.render(customer(ReportFixtures.piece, session("s1", DAY_ONE, ReportFixtures.TABLE, verdictLanguage = "en")), PhotoSource { null }),
+        )
+        val title = com.qualityverifier.text.ReportLabels.forLanguage("en").pdf.title(ReportKind.CUSTOMER)
+        assertTrue(english, english.contains("Written by AI. It can be wrong."))
+        assertTrue("the label sits under the title: $english", english.indexOf(title) < english.indexOf("Written by AI."))
+
+        val kiswahili = ReportFixtures.text(
+            renderer.render(customer(ReportFixtures.piece, session("s1", DAY_ONE, ReportFixtures.TABLE, verdictLanguage = "sw")), PhotoSource { null }),
+        )
+        assertTrue(kiswahili, kiswahili.contains("Imeandikwa na AI. Inaweza kukosea."))
+        assertTrue(kiswahili, !kiswahili.contains("Written by AI."))
+    }
+
+    @Test
     fun `a label with accented and non-Latin characters renders intact, and an emoji becomes a question mark`() {
         val fonts = ReportFonts.load()
         assertEquals("Kiti cha Wanjirũ, café, Ελλάδα ?", fonts.sanitise("Kiti cha Wanjirũ, café, Ελλάδα 🪑"))

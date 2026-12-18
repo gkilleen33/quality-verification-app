@@ -316,6 +316,26 @@ class ShopReportTest {
     }
 
     @Test
+    fun `row 103 - the report link page carries the AI label`() = testApplication {
+        // The link serves the PDF itself; its only pages of its own (expired, too many tries) hold
+        // no words Claude wrote. So the label is on the PDF the link downloads, under its title.
+        val world = World()
+        val client = world.mount(this)
+        val english = ReportFixtures.text(client.get("/${client.issue(SHOP, CURRENT).path}").bodyAsBytes())
+        assertTrue("missing the label in:\n$english", english.contains("Written by AI. It can be wrong."))
+        assertTrue("the label sits under the title", english.indexOf("Written by AI.") < english.indexOf("Solid frame, one loose leg"))
+
+        world.store.sessions[CURRENT] = world.store.sessions.getValue(CURRENT).copy(
+            verdictLanguage = "sw",
+            replies = listOf(verdict(language = "sw", headline = "Fremu imara, mguu mmoja unalegea")),
+        )
+        val kiswahili = ReportFixtures.text(client.get("/${client.issue(SHOP, CURRENT).path}").bodyAsBytes())
+        assertTrue("missing the label in:\n$kiswahili", kiswahili.contains("Imeandikwa na AI. Inaweza kukosea."))
+        assertFalse(kiswahili, kiswahili.contains("Written by AI."))
+        assertFalse(com.qualityverifier.server.routes.expiredPage.contains("Written by AI."))
+    }
+
+    @Test
     fun `row 31 - a follow-up after the code was shown is in the next download`() = testApplication {
         val world = World()
         val client = world.mount(this)

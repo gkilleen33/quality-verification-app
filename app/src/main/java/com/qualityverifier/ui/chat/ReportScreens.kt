@@ -40,6 +40,9 @@ import com.qualityverifier.domain.VerdictLevel
 import com.qualityverifier.text.ImprovementPaging
 import com.qualityverifier.text.KaguaScreenLabels
 import com.qualityverifier.text.ReportLabels
+import com.qualityverifier.ui.aireports.AiReplyControlFor
+import com.qualityverifier.ui.aireports.AiReplyLabelFor
+import com.qualityverifier.ui.aireports.AiReplyMarks
 import com.qualityverifier.ui.parts.BackBar
 import com.qualityverifier.ui.parts.Callout
 import com.qualityverifier.ui.parts.CardRow
@@ -181,6 +184,10 @@ fun ProblemPage(
     onGoTo: (Int) -> Unit,
     onFinish: () -> Unit,
     onClose: () -> Unit,
+    /** Row 103's label and row 102's control for the report this page is from (v0.7.4); null for none. */
+    aiMarks: AiReplyMarks? = null,
+    /** That report's reply, by its id on this phone. */
+    replyId: String? = null,
 ) {
     BackHandler(onBack = onClose)
     val row = rows.getOrNull(position) ?: return
@@ -195,6 +202,7 @@ fun ProblemPage(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(itemName, color = Parts.Brand, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.ExtraBold)
+                replyId?.let { AiReplyLabelFor(aiMarks, it) }
                 severityChip(defect.severity, labels)?.let { ChipView(it, fontSize = 15) }
                 Text(
                     defect.title,
@@ -234,6 +242,7 @@ fun ProblemPage(
                         }
                     }
                 }
+                replyId?.let { AiReplyControlFor(aiMarks, it) }
             }
             Row(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp),

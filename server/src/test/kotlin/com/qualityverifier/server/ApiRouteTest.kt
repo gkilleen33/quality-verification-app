@@ -66,6 +66,7 @@ class ApiRouteTest {
             "/api/v1/tracker-unread-counts",
             "/api/v1/tracker-deletions",
             "/api/v1/account-deletions",
+            "/api/v1/ai-reports",
             "/api/v1/photos/${"a".repeat(64)}",
         ).forEach { path ->
             assertEquals(path, HttpStatusCode.Unauthorized, app.get(path).status)
@@ -685,6 +686,59 @@ class ApiRouteTest {
         assertEquals("fundi_bora", com.qualityverifier.server.api.deletionApp(com.qualityverifier.domain.Audience.FUNDI))
         assertEquals("kagua", com.qualityverifier.server.api.deletionApp("buyer"))
         assertEquals("fundi_bora", com.qualityverifier.server.api.deletionApp("fundi"))
+    }
+
+    @Test
+    fun `row 102 - the data API lists reports without names or numbers`() = testApplication {
+        val keys = FakeApiKeyStore()
+        val admin = RecordingAudit()
+        val store = FakeApiStore()
+        store.aiReports = listOf(
+            com.qualityverifier.server.api.ApiAiReport(
+                reportId = "00000000-0000-4000-8000-0000000d0001",
+                createdAt = 1_766_000_000_000,
+                app = "fundi_bora",
+                accountId = API_USER.id,
+                sessionId = "00000000-0000-4000-8000-0000000b0001",
+                messageId = "00000000-0000-4000-8000-0000000c0002",
+                reason = "wrong",
+                shownLanguage = "sw",
+                note = "It told me to glue a loose joint.",
+            ),
+        )
+        val app = withApi(keys = keys, store = store, admin = admin)
+
+        val response = app.get("/api/v1/ai-reports?limit=10") { key(keys.anyKey()) }
+        val body = response.bodyAsText()
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertTrue(body, body.contains("\"report_id\":\"00000000-0000-4000-8000-0000000d0001\""))
+        assertTrue(body, body.contains("\"created_at\":1766000000000"))
+        assertTrue(body, body.contains("\"shown_language\":\"sw\""))
+        assertEquals(11, store.lastLimit)
+        assertEquals("/api/v1/ai-reports", admin.audits.last().target)
+        // Exactly these fields: the account's id and the report's own columns, no name and no number.
+        val item = kotlinx.serialization.json.Json.parseToJsonElement(body)
+            .let { it as kotlinx.serialization.json.JsonObject }["items"]
+            .let { it as kotlinx.serialization.json.JsonArray }[0] as kotlinx.serialization.json.JsonObject
+        assertEquals(
+            setOf("report_id", "created_at", "app", "account_id", "session_id", "message_id", "reason", "shown_language", "note"),
+            item.keys,
+        )
+        assertTrue(body, !body.contains(API_USER.phone!!) && !body.contains(API_USER.name!!))
+    }
+
+    @Test
+    fun `row 102 - the data API refuses a request without a key`() = testApplication {
+        val store = FakeApiStore()
+        val app = withApi(store = store)
+
+        val none = app.get("/api/v1/ai-reports")
+        val madeUp = app.get("/api/v1/ai-reports") { key(PostgresApiKeyStore.newSecret()) }
+
+        assertEquals(HttpStatusCode.Unauthorized, none.status)
+        assertEquals(HttpStatusCode.Unauthorized, madeUp.status)
+        assertEquals("the store is not read without a key", null, store.lastLimit)
     }
 
     private fun io.ktor.client.request.HttpRequestBuilder.key(secret: String) {

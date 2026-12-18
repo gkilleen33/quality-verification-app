@@ -11,6 +11,8 @@ import com.qualityverifier.server.admin.AdminSessionRow
 import com.qualityverifier.server.db.FeedbackStore
 import com.qualityverifier.server.db.TesterFeedback
 import com.qualityverifier.server.admin.AdminStore
+import com.qualityverifier.server.admin.AiReportRow
+import com.qualityverifier.server.admin.PostgresAdminStore
 import com.qualityverifier.server.admin.AuditRow
 import com.qualityverifier.server.admin.Base32
 import com.qualityverifier.server.admin.InviteRow
@@ -1360,6 +1362,39 @@ class AdminRouteTest {
     }
 
     @Test
+    fun `row 73 - a number typed in five hyphenated groups is still a number`() = testApplication {
+        // Java's UUID.fromString takes "07-12-34-56-78"; the id check the Users search makes for
+        // row 102 must not, or the number would be searched as typed and audited with its digits.
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+
+        app.get("/admin/users?q=07-12-34-56-78")
+
+        assertEquals("+254712345678", store.sawSearch)
+        assertEquals("searched by phone number", store.audits.single { it.action == "search-users" }.detail)
+    }
+
+    @Test
+    fun `row 102 - a search by an account's whole id is searched unchanged`() = testApplication {
+        // How the AI reply reports page links an account to its row on the Users page.
+        val store = FakeAdminStore()
+        val app = withAdmin(store)
+        app.signIn()
+        val allDigits = "12345678-1234-4123-8123-123456789012"
+
+        app.get("/admin/users?q=$REPORTING_ACCOUNT")
+        assertEquals(REPORTING_ACCOUNT, store.sawSearch)
+        // An id made only of digits is still an id, never a number.
+        app.get("/admin/users?q=$allDigits")
+        assertEquals(allDigits, store.sawSearch)
+        assertEquals(
+            listOf(REPORTING_ACCOUNT, allDigits),
+            store.audits.filter { it.action == "search-users" }.map { it.detail },
+        )
+    }
+
+    @Test
     fun `row 73 - a name search is audited as typed`() = testApplication {
         val store = FakeAdminStore()
         val app = withAdmin(store)
@@ -1887,6 +1922,95 @@ class AdminRouteTest {
         assertTrue(exports.any { it.detail == "with photos" })
     }
 
+    // ------------------------------------------------------------------ AI reply reports (row 102)
+
+    @Test
+    fun `row 102 - the portal lists reports newest first`() = testApplication {
+        val store = FakeAdminStore()
+        store.aiReports = listOf(
+            aiReport(NEWER_REPORT_SESSION, Instant.parse("2026-12-17T10:00:00Z"), note = "It said <b>glue</b> & clamp"),
+            aiReport(OLDER_REPORT_SESSION, Instant.parse("2026-12-16T10:00:00Z"), reason = "offensive", language = "en", audience = Audience.BUYER),
+        )
+        val app = withAdmin(store)
+        app.signIn()
+
+        val body = app.get("/admin/ai-reports").bodyAsText()
+
+        assertTrue(body.contains("<h1>AI reply reports</h1>"))
+        assertTrue("the navigation links the page", body.contains("href=\"/admin/ai-reports\""))
+        listOf("Received", "App", "Reason", "Shown in", "Note", "Account", "Reply").forEach {
+            assertTrue(it, body.contains("<th>$it</th>"))
+        }
+        assertTrue("newest first, as the store gives them", body.indexOf(NEWER_REPORT_SESSION) < body.indexOf(OLDER_REPORT_SESSION))
+        assertTrue(body.contains("Wrong or misleading"))
+        assertTrue(body.contains("Offensive or harmful"))
+        assertTrue(body.contains("Kiswahili"))
+        assertTrue(body.contains("English"))
+        // The note escaped, as every user's text on these pages is.
+        assertTrue(body.contains("It said &lt;b&gt;glue&lt;/b&gt; &amp; clamp"))
+        assertFalse(body.contains("<b>glue</b>"))
+        assertTrue(body.contains("href=\"/admin/users?q=$REPORTING_ACCOUNT\""))
+        assertTrue(body.contains("href=\"/admin/assessments/$NEWER_REPORT_SESSION\""))
+        // Opening the page is audited, as opening an assessment is; the line holds no note.
+        val line = store.audits.single { it.action == "read-ai-reports" }
+        assertFalse(line.detail.orEmpty().contains("glue"))
+        // The store's own order.
+        assertTrue(PostgresAdminStore.AI_REPORTS_PAGE.contains("order by r.created_at desc"))
+    }
+
+    @Test
+    fun `row 102 - the portal shows deleted for an account deleted since its report`() = testApplication {
+        val store = FakeAdminStore()
+        store.aiReports = listOf(
+            aiReport(NEWER_REPORT_SESSION, Instant.now(), accountDeleted = true),
+            // An account whose row is gone altogether: user_id set to null.
+            aiReport(OLDER_REPORT_SESSION, Instant.now().minusSeconds(60)).copy(userId = null),
+        )
+        val app = withAdmin(store)
+        app.signIn()
+
+        val body = app.get("/admin/ai-reports").bodyAsText()
+
+        assertEquals(2, Regex("""<span class="muted">deleted</span>""").findAll(body).count())
+        assertFalse("no link to a deleted account", body.contains("/admin/users?q="))
+    }
+
+    @Test
+    fun `row 102 - the portal home counts the last 7 days' reports`() = testApplication {
+        val store = FakeAdminStore()
+        store.aiReportsLastWeek = 3
+        val app = withAdmin(store)
+        app.signIn()
+
+        val home = app.get("/admin").bodyAsText()
+        val empty = app.get("/admin/ai-reports").bodyAsText()
+
+        assertTrue(home, home.contains("<a href=\"/admin/ai-reports\">AI reply reports, last 7 days: 3</a>"))
+        assertTrue(PostgresAdminStore.AI_REPORTS_LAST_WEEK.contains("created_at > now() - interval '7 days'"))
+        assertTrue(empty.contains("No reports yet."))
+    }
+
+    private fun aiReport(
+        sessionId: String,
+        at: Instant,
+        reason: String = "wrong",
+        language: String = "sw",
+        note: String? = null,
+        audience: Audience = Audience.FUNDI,
+        accountDeleted: Boolean = false,
+    ) = AiReportRow(
+        id = java.util.UUID.randomUUID().toString(),
+        createdAt = at,
+        audience = audience,
+        reason = reason,
+        shownLanguage = language,
+        note = note,
+        userId = REPORTING_ACCOUNT,
+        accountDeleted = accountDeleted,
+        sessionId = sessionId,
+        messageId = java.util.UUID.randomUUID().toString(),
+    )
+
     // ------------------------------------------------------------------ harness
 
     private fun ApplicationTestBuilder.withAdmin(
@@ -2056,7 +2180,14 @@ class AdminRouteTest {
         var devicesTrusted = 0
             private set
 
-        override suspend fun overview() = Overview(1, 1, 1, 1, 1, emptyList())
+        /** The AI reply reports the page lists, in the store's order (V48, row 102). */
+        var aiReports: List<AiReportRow> = emptyList()
+        /** What the home page's count says. */
+        var aiReportsLastWeek = 0
+
+        override suspend fun aiReports(limit: Int, offset: Int) = Page(aiReports, hasMore = false)
+
+        override suspend fun overview() = Overview(1, 1, 1, 1, 1, emptyList(), aiReportsLastWeek = aiReportsLastWeek)
 
         override suspend fun credentialsFor(email: String): AdminCredentials? =
             if (email.lowercase() != "admin@example.com") null
@@ -2310,6 +2441,11 @@ class AdminRouteTest {
         const val OTHER_ADMIN_ID = "99999999-8888-7777-6666-555555555555"
         const val SESSION_ID = "2ff77920-3928-46e5-8a77-5e16c1e901c6"
         val PHOTO_SHA = "b".repeat(64)
+
+        /** Row 102: the account behind each AI reply report, and two reports' assessments. */
+        const val REPORTING_ACCOUNT = "0f0f0f0f-0000-4000-8000-000000000102"
+        const val NEWER_REPORT_SESSION = "1a1a1a1a-0000-4000-8000-000000000102"
+        const val OLDER_REPORT_SESSION = "2b2b2b2b-0000-4000-8000-000000000102"
 
         /** A customer account, for the evaluator toggle. */
         const val CUSTOMER_ID = "33333333-4444-5555-6666-777777777777"

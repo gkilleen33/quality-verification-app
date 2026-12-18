@@ -490,6 +490,65 @@ class ChatRouteTest {
     }
 
     @Test
+    fun `row 102 - a stored report leaves the next request to Claude byte-identical`() = testApplication {
+        // A report goes to its own table (V48) and nowhere else: no message, no column on a
+        // session, nothing a request is assembled from. So the same turn assembles to the same
+        // request before and after a report, and none of the report's words are in it.
+        val store = FakeChatStore(echoTurns = true)
+        val claude = FakeClaude(ClaudeResult.Success("ok", TokenUsage(), "m"))
+        val reports = RecordingReports()
+        val app = withChat(store, claude, aiReports = reports)
+        val turn = request().copy(
+            sessionId = "6f1c1c1e-0000-4000-8000-000000000011",
+            messageId = "6f1c1c1e-0000-4000-8000-000000000012",
+        )
+
+        app.post("/v1/chat") {
+            auth(); contentType(ContentType.Application.Json)
+            setBody(turn)
+        }
+        val before = claude.lastRequestJson
+        val turnsBefore = store.assistantTurns
+
+        val accepted = app.post("/v1/ai-reports") {
+            auth(); contentType(ContentType.Application.Json)
+            setBody(
+                """{"reportId":"6f1c1c1e-0000-4000-8000-000000000013","sessionId":"${turn.sessionId}",""" +
+                    """"messageId":"6f1c1c1e-0000-4000-8000-000000000014","reason":"offensive","shownLanguage":"sw",""" +
+                    """"note":"REPORT NOTE THAT MUST NOT REACH CLAUDE"}""",
+            )
+        }
+        assertEquals(HttpStatusCode.Created, accepted.status)
+        assertEquals(1, reports.stored.size)
+        assertEquals("the report stored a turn", turnsBefore, store.assistantTurns)
+
+        app.post("/v1/chat") {
+            auth(); contentType(ContentType.Application.Json)
+            setBody(turn)
+        }
+        val after = claude.lastRequestJson
+
+        assertEquals(2, claude.calls)
+        assertEquals(before, after)
+        listOf("REPORT NOTE", "offensive", "Written by AI", "Report a problem").forEach {
+            assertTrue("$it reached the request", !after.contains(it))
+        }
+    }
+
+    /** Takes every report and keeps it, so a test can see one was stored. */
+    private class RecordingReports : com.qualityverifier.server.db.AiReportStore {
+        val stored = mutableListOf<com.qualityverifier.server.db.AiReport>()
+        override suspend fun report(
+            userId: String,
+            audience: Audience,
+            report: com.qualityverifier.server.db.AiReport,
+        ): com.qualityverifier.server.db.AiReportOutcome {
+            stored += report
+            return com.qualityverifier.server.db.AiReportOutcome.Created
+        }
+    }
+
+    @Test
     fun `an attachment carries only what a request is built from`() {
         // The domain type every request is assembled from. A field added here is a field
         // that can reach Claude; metadata belongs in the attachment row, not in this.
@@ -1938,6 +1997,8 @@ class ChatRouteTest {
         fundiEffort: String = Config.DEFAULT_FUNDI_EFFORT,
         /** Whether the signed-in account is a shop's tablet (V39, row 12). */
         accountShopMode: Boolean = false,
+        /** "Report a problem" under a reply (V48, row 102); null mounts no route. */
+        aiReports: com.qualityverifier.server.db.AiReportStore? = null,
     ) = run {
         application {
             module(
@@ -1951,6 +2012,7 @@ class ChatRouteTest {
                     fundiDailyAssessmentLimit = fundiLimit,
                     fundiEffort = fundiEffort,
                     details = details,
+                    aiReports = aiReports,
                 ),
                 appVersions = appVersions,
             )

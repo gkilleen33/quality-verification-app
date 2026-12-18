@@ -20,12 +20,16 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         StudioEntity::class,
         StudioDayEntity::class,
         ReviewHelpfulEntity::class,
+        AiReplyReportEntity::class,
     ],
-    version = 19,
+    version = 20,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun sessionDao(): SessionDao
+
+    /** Reports of a problem with a reply Claude wrote (v0.7.4, row 102). */
+    abstract fun aiReportDao(): AiReportDao
 
     companion object {
         /**
@@ -365,11 +369,33 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Kagua and Fundi Bora v0.7.4 (server V48, row 102): the reports of a problem with a reply
+         * Claude wrote, kept until the server accepts them, and the unique index that holds one
+         * per reply, by session and text hash. Empty on an existing phone, which reads as it did:
+         * nothing reported. Written as Room exports them (schema 20), so a migrated table and a
+         * fresh one are the same.
+         */
+        val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `ai_reply_reports` (`id` TEXT NOT NULL, `sessionId` TEXT NOT NULL, " +
+                        "`messageId` TEXT NOT NULL, `replySha256` TEXT NOT NULL, `reason` TEXT NOT NULL, " +
+                        "`shownLanguage` TEXT NOT NULL, `note` TEXT, `reportedAt` INTEGER NOT NULL, `sentAt` INTEGER, " +
+                        "PRIMARY KEY(`id`))"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_ai_reply_reports_sessionId_replySha256` " +
+                        "ON `ai_reply_reports` (`sessionId`, `replySha256`)"
+                )
+            }
+        }
+
         val MIGRATIONS = arrayOf(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
             MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
             MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16,
-            MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19,
+            MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20,
         )
     }
 }

@@ -105,6 +105,13 @@ import com.qualityverifier.shop.keepsScreenOn
 import com.qualityverifier.ui.shopMode as currentShopMode
 import com.qualityverifier.ui.rememberReportLabels
 import com.qualityverifier.ui.rememberTesterLabels
+import androidx.compose.ui.platform.LocalConfiguration
+import com.qualityverifier.data.aireports.AiReplyReports
+import com.qualityverifier.text.AiReplyLabels
+import com.qualityverifier.ui.aireports.AiReplyControlFor
+import com.qualityverifier.ui.aireports.AiReplyLabelFor
+import com.qualityverifier.ui.aireports.AiReplyMarks
+import com.qualityverifier.ui.aireports.ReportProblemSheet
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -238,6 +245,34 @@ fun ChatScreen(
     val kagua = rememberKaguaLabels(shareable?.second?.language)
     val testerLabels = rememberTesterLabels(shareable?.second?.language)
     val runLabels = rememberReportLabels(run?.plan?.language)
+
+    // Row 103's label and row 102's control on each reply Claude wrote (v0.7.4), in the language
+    // the reply is shown in. Every assessment on this phone is the account's own, a shop tablet's
+    // included, so the control shows wherever the label does. Screen elements only: nothing here
+    // writes a message or reaches the server's conversation.
+    val deviceLanguage = LocalConfiguration.current.locales[0].language
+    // The report's or plan's language, else the intake's: replies before the verdict are in the
+    // language chosen at the intake, whatever the phone's own.
+    val conversationLanguage = shareable?.second?.language?.takeIf { it.isNotBlank() }
+        ?: run?.plan?.language?.takeIf { it.isNotBlank() }
+        ?: carryForward?.language?.code
+    val reportedReplies by remember(sessionId) { container.aiReplyReports.reportedIn(sessionId) }
+        .collectAsState(initial = emptySet())
+    // Each reply's name in a report: the hash of its text, which a sync that rewrites the
+    // conversation under the server's ids leaves alone. The sheet is held by it for that reason.
+    val replyHashes = remember(messages) {
+        messages.filter { it.role == Role.ASSISTANT }.associate { it.id to AiReplyReports.keyOf(it.text) }
+    }
+    var reportingHash by rememberSaveable { mutableStateOf<String?>(null) }
+    val aiLabelsFor: (String) -> AiReplyLabels = { id ->
+        AiReplyLabels.forLanguage(AiReplyTurn.languageOf(parsed[id], conversationLanguage) ?: deviceLanguage)
+    }
+    val aiMarks = AiReplyMarks(
+        labelsFor = aiLabelsFor,
+        isReported = { id -> replyHashes[id]?.let { it in reportedReplies } == true },
+        canReport = true,
+        onReport = { id -> reportingHash = replyHashes[id] },
+    )
     // Drawn as the last item in the list rather than under the verdict, so follow-up
     // questions do not push it out of reach.
     val controls = ChatControls.of(
@@ -479,6 +514,11 @@ fun ChatScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         items(messages, key = { it.id }) { message ->
+                            val planShown = active != null && message.id == active.sourceMessageId
+                            val marks = AiReplyTurn.of(message, parsed[message.id], planShown, aiMarks.canReport)
+                            if (marks.label) {
+                                AiReplyLabelFor(aiMarks, message.id, Modifier.padding(bottom = 6.dp))
+                            }
                             MessageBubble(
                                 message = message,
                                 content = parsed[message.id],
@@ -489,15 +529,16 @@ fun ChatScreen(
                                     problemPosition = position
                                 },
                             )
-                            if (active != null && message.id == active.sourceMessageId) {
+                            if (planShown) {
                                 Spacer(Modifier.height(10.dp))
                                 PlanCard(
-                                    run = active,
+                                    run = active!!,
                                     labels = runLabels,
                                     onRetakeShot = viewModel::retakeShot,
                                     onChangeAnswer = viewModel::changeTestAnswer,
                                 )
                             }
+                            if (marks.control) AiReplyControlFor(aiMarks, message.id)
                         }
                         // Pinned to the end of the conversation rather than under the
                         // verdict itself, so that follow-up questions do not push it
@@ -800,7 +841,31 @@ fun ChatScreen(
                 problemsDoneFor = replyId
             },
             onClose = { problemReply = null },
+            // The page shows the report's own words, so it carries the report's label and control.
+            aiMarks = aiMarks,
+            replyId = replyId,
         )
+    }
+
+    // Row 102's sheet, over whichever page opened it. The report names the reply by its stored
+    // text, which is Claude's words as sent; found again by that text, so a sync rewriting the
+    // conversation under the server's ids while the sheet is open does not close it.
+    reportingHash?.let { hash ->
+        val reply = messages.firstOrNull { it.role == Role.ASSISTANT && replyHashes[it.id] == hash }
+        if (reply == null) {
+            LaunchedEffect(hash) { reportingHash = null }
+        } else {
+            val labels = aiLabelsFor(reply.id)
+            ReportProblemSheet(
+                labels = labels,
+                onSubmit = { reason, note ->
+                    container.aiReplyReports.report(sessionId, reply.id, reply.text, reason, labels.code, note)
+                },
+                onDismiss = { reportingHash = null },
+                // A shop tablet's idle minutes restart while the customer writes (row 12).
+                onActivity = { idle.touched() },
+            )
+        }
     }
 
     // After the last problem's "Done" (row 57, P17).

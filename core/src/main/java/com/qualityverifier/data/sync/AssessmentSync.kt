@@ -10,6 +10,7 @@ import com.qualityverifier.data.workers.ServerStudio
 import com.qualityverifier.data.workers.ServerWorker
 import com.qualityverifier.data.workers.StudioDays
 import com.qualityverifier.data.session.ReviewAnswers
+import com.qualityverifier.data.aireports.AiReplyReports
 import com.qualityverifier.data.workers.StudioRepository
 import com.qualityverifier.data.workers.WorkerRepository
 import com.qualityverifier.domain.Employment
@@ -60,6 +61,8 @@ class AssessmentSync(
     private val studioDays: StudioDays? = null,
     /** Fundi Bora testers' "Was this review helpful?" answers (V36). Null in Kagua. */
     private val reviewAnswers: ReviewAnswers? = null,
+    /** Reports of a problem with a reply Claude wrote (V48, row 102), in both apps. */
+    private val aiReports: AiReplyReports? = null,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
@@ -448,6 +451,13 @@ class AssessmentSync(
                 answers.push().let { it to answers.allSent() }
             }
 
+        // Reports of an AI reply (row 102), the phone's own unsent work like the reviews. Not
+        // counted in any field of the result; a report left unsent names the step in [failed].
+        step(SyncStep.AI_REPORTS) {
+            val reports = aiReports ?: return@step 0 to true
+            reports.push().let { it to reports.allSent() }
+        }
+
         // Names too, and before the pull for the same reason: a pull that landed first
         // would write the server's older name over the one the maker just typed.
         var names = step(SyncStep.PIECE_NAMES) {
@@ -594,7 +604,7 @@ class AssessmentSync(
 
 /** The steps of [AssessmentSync.push], named in [AssessmentSync.Pushed.failed] and the log. */
 enum class SyncStep {
-    DELETES, REVIEWS, REVIEW_ANSWERS, PIECE_NAMES, PIECE_STUDIOS, STUDIO_DAYS,
+    DELETES, REVIEWS, REVIEW_ANSWERS, AI_REPORTS, PIECE_NAMES, PIECE_STUDIOS, STUDIO_DAYS,
     WORKERS, STUDIOS, SESSION_WORKERS, PULL,
 }
 
